@@ -1777,3 +1777,15 @@ def test_tape_menu_items_follow_their_buttons(monkeypatch, tmp_path) -> None:
     actions["Check tape status…"][0].trigger()
     assert clicked == ["status"]
     window.close()
+
+
+def test_progress_bar_follows_archive_building_and_receipt_checks() -> None:
+    from app.gui.main_window import _app_step_progress
+
+    assert _app_step_progress("Creating combined_rdata.tar: approximately 27% written\n") == (
+        27,
+        "Building combined_rdata.tar: 27%",
+    )
+    assert _app_step_progress("Receipt checksums: 345 of 37,882 files\n")[0] == 0
+    assert _app_step_progress("Receipt checksums: 37,882 of 37,882 files\n")[0] == 100
+    assert _app_step_progress("sending incremental file list\n") is None

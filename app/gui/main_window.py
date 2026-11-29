@@ -4,6 +4,7 @@ import queue
 import ctypes
 import codecs
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -369,6 +370,22 @@ class UploadAnalysisWorker(QObject):
     @Slot()
     def cancel(self) -> None:
         self._cancelled.set()
+
+
+_TAR_STEP = re.compile(r"Creating (.+?): approximately (\d{1,3})% written")
+_RECEIPT_STEP = re.compile(r"Receipt checksums: ([\d,]+) of ([\d,]+) files")
+
+
+def _app_step_progress(text: str) -> tuple[int, str] | None:
+    """(percent, status) for the app's own long steps, from their log lines."""
+    found = None
+    for match in _TAR_STEP.finditer(text):
+        found = (min(int(match.group(2)), 100), f"Building {match.group(1)}: {match.group(2)}%")
+    for match in _RECEIPT_STEP.finditer(text):
+        done, total = (int(group.replace(",", "")) for group in match.groups())
+        if total:
+            found = (done * 100 // total, f"Checking files for the receipt: {match.group(1)} of {match.group(2)}")
+    return found
 
 
 class PackagedUploadWorker(QObject):
@@ -4358,6 +4375,15 @@ class MainWindow(QMainWindow):
         self.transfer_status_label.setText(f"{label} running...")
 
     def _update_transfer_progress(self, text: str) -> None:
+        # Building a TAR or checking receipt files can take many minutes with
+        # no rsync running; show those steps on the bar as well.
+        step = _app_step_progress(text)
+        if step:
+            self._progress_buffer = ""  # Drop the previous rsync's last line.
+            percent, status = step
+            self.transfer_progress.setValue(percent)
+            self.transfer_status_label.setText(status)
+            return
         self._progress_buffer = (self._progress_buffer + text)[-1000:]
         progress = parse_rsync_progress(self._progress_buffer)
         if not progress:

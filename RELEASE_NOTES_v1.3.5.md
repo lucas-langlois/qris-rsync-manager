@@ -12,3 +12,9 @@
 - File lists handed to rsync are now NUL-separated (`--from0`), so these names
   survive selected-file transfers and Synchronise.
 - Receipts no longer report such files as "could not be hashed".
+
+## Changed
+
+- The progress bar now also follows archive building ("Building x.tar: 40%")
+  and the receipt file checks. Before, it stayed at 0% during these steps,
+  which can take many minutes on a large Synchronise or packaged upload.
