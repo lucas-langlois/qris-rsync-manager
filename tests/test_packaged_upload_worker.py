@@ -256,7 +256,8 @@ def test_packaged_worker_retries_payload_with_delta_resume_and_cleans_after_succ
     assert not list(tmp_path.glob(".source.qris-upload-*"))
 
 
-def test_packaged_worker_retains_package_after_retry_exhaustion(monkeypatch, tmp_path: Path) -> None:
+def test_packaged_worker_deletes_failed_batch_after_retry_exhaustion(monkeypatch, tmp_path: Path) -> None:
+    # Nothing reuses a failed batch, and a hidden leftover fills shared drives.
     monkeypatch.setenv("APPDATA", str(tmp_path / "appdata"))
     plan = _plan(tmp_path)
     profile = Profile(name="Q0101", username="user", host="host", rsync_path="rsync.exe")
@@ -272,12 +273,10 @@ def test_packaged_worker_retains_package_after_retry_exhaustion(monkeypatch, tmp
 
     worker.run()
 
-    retained = list(tmp_path.glob(".source.qris-upload-*"))
     assert results == [30]
-    assert len(retained) == 1
-    assert (retained[0] / "payload").is_dir()
+    assert list(tmp_path.glob(".source.qris-upload-*")) == []
     assert any("automatic retry attempts have been used" in message for message in output)
-    assert any(str(retained[0]) in message for message in output)
+    assert any("temporary archives were deleted" in message for message in output)
 
 
 def test_packaged_worker_cancellation_during_recovery_cleans_package(monkeypatch, tmp_path: Path) -> None:

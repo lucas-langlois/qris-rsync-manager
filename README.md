@@ -297,8 +297,9 @@ built, so a multi-TB backup needs little temporary space.
   transfer) and 23 (some files could not be read) in the loose-file phase are
   reported, but the archives are still uploaded.
 - **A failed batch.** If a batch still fails after the automatic retries, its
-  archives are kept and the log shows where. Earlier batches are already on
-  QRIScloud.
+  temporary archives are deleted too, so no hidden copy fills the drive.
+  Earlier batches are already on QRIScloud; run **Synchronise…** later and it
+  builds and sends what is missing.
 - **Receipts.** Each batch's archives are checksummed for the receipt just
   before they are deleted.
 

@@ -606,7 +606,6 @@ class PackagedUploadWorker(QObject):
                     self._emit(cleanup_error + "\n")
                 continue
             batch_number += 1
-            keep = False
             try:
                 self._emit(
                     f"Archive batch {batch_number}: uploading {package.archive_count:,} archive(s) "
@@ -637,19 +636,19 @@ class PackagedUploadWorker(QObject):
                     hash_phase_now(self._receipt_plan, self._collector, emit=self._emit, cancel_event=self._cancelled)
                     self._collector = None
                 if code != 0:
-                    keep = code != 130
-                    if keep:
+                    if code != 130:
+                        # Not kept: nothing reuses a failed batch (Synchronise
+                        # rebuilds from the source), and on a shared drive a
+                        # hidden 20-50 GB leftover takes colleagues' space.
                         self._emit(
-                            f"Archive batch {batch_number} did not upload. Its archives were kept at: "
-                            f"{package.work_dir}\nEarlier batches are on QRIScloud. Run Synchronise later "
-                            "to send what is missing.\n"
+                            f"Archive batch {batch_number} did not upload; its temporary archives were deleted. "
+                            "Earlier batches are on QRIScloud. Run Synchronise later to send what is missing.\n"
                         )
                     return code
             finally:
-                if not keep:
-                    cleanup_error = package.cleanup()
-                    if cleanup_error:
-                        self._emit(cleanup_error + "\n")
+                cleanup_error = package.cleanup()
+                if cleanup_error:
+                    self._emit(cleanup_error + "\n")
         if skipped:
             self._emit(
                 f"{len(skipped):,} folder(s) were not archived (changed during the upload, or not enough "
