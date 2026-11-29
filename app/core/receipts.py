@@ -28,6 +28,8 @@ from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 from typing import Protocol
 
+from .paths import remote_name_as_windows
+
 RECEIPT_DIR_NAME = ".qris-receipts"
 RECEIPT_FORMAT = "qris-rsync-manager-receipt/2"
 CHECKSUM_ALGORITHM = "md5"
@@ -153,7 +155,9 @@ def hash_transferred_files(
         if cancel_event and cancel_event.is_set():
             raise ReceiptCancelled("Receipt checksums were cancelled.")
         relative = str(PurePosixPath(relative_prefix) / name) if relative_prefix else name
-        local_path = base.joinpath(*PurePosixPath(name).parts)
+        # rsync names may hold characters Windows forbids (a Mac "Icon\r");
+        # MSYS2 stores those as U+F000 + code on the local drive.
+        local_path = base.joinpath(*PurePosixPath(remote_name_as_windows(name)).parts)
         remote_path = f"{remote_root.rstrip('/')}/{name}"
         try:
             info = os.stat(local_path)

@@ -1523,7 +1523,7 @@ def test_synchronise_runs_ticked_uploads_then_downloads(monkeypatch, tmp_path) -
     assert len(started) == 1
     upload, label, kwargs = started[0]
     assert isinstance(upload, SyncUploadWorker) and label == "Synchronise: upload"
-    assert upload.loose_list.read_text(encoding="utf-8") == "up.txt\n"
+    assert upload.loose_list.read_bytes() == b"up.txt\0"
     assert upload.archive_plan is None
 
     kwargs["after_finish"](upload, 1)  # failed upload: no downloads
@@ -1622,7 +1622,7 @@ def test_expanding_a_folder_lists_it_and_nested_items_can_be_selected(monkeypatc
     assert window._selected_remote_entries() == [nested]
     # Nested files download into the matching local subfolder.
     file_list = window._selected_remote_file_list([nested])
-    assert file_list.read_text(encoding="utf-8") == "raw/photo.jpg\n"
+    assert file_list.read_bytes() == b"raw/photo.jpg\0"
     window.close()
 
 
@@ -1777,3 +1777,15 @@ def test_tape_menu_items_follow_their_buttons(monkeypatch, tmp_path) -> None:
     actions["Check tape status…"][0].trigger()
     assert clicked == ["status"]
     window.close()
+
+
+def test_progress_bar_follows_archive_building_and_receipt_checks() -> None:
+    from app.gui.main_window import _app_step_progress
+
+    assert _app_step_progress("Creating combined_rdata.tar: approximately 27% written\n") == (
+        27,
+        "Building combined_rdata.tar: 27%",
+    )
+    assert _app_step_progress("Receipt checksums: 345 of 37,882 files\n")[0] == 0
+    assert _app_step_progress("Receipt checksums: 37,882 of 37,882 files\n")[0] == 100
+    assert _app_step_progress("sending incremental file list\n") is None

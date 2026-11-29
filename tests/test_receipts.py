@@ -367,3 +367,15 @@ def test_real_rsync_upload_output_gives_the_receipt_true_md5s(tmp_path: Path) ->
         "big.bin": hashlib.md5((source / "big.bin").read_bytes()).hexdigest(),
         "sub/a file.txt": hashlib.md5(b"hello\n").hexdigest(),
     }
+
+
+def test_receipt_finds_a_mac_icon_file_stored_with_windows_name_mapping(tmp_path: Path) -> None:
+    # rsync reports "Icon\\#015"; on the Windows drive the file is "Icon\\uf00d".
+    (tmp_path / "Icon\uf00d").write_bytes(b"")
+    collector = TransferCollector("upload")
+    collector.feed(r"<f+++++++++ d41d8cd98f00b204e9800998ecf8427e Icon\#015" + "\n")
+
+    files = hash_transferred_files(collector.checksums(), tmp_path, "/data/Q1")
+
+    assert files[0].bytes == 0 and files[0].md5 == "d41d8cd98f00b204e9800998ecf8427e"
+    assert files[0].path == "Icon\r"

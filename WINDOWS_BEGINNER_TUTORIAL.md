@@ -411,7 +411,7 @@ In a qualifying folder, every file of the qualifying type goes into one archive,
 
 The comparison reports planned archives without building the large TAR files. It compares the loose files, then describes the archive payload the real upload will create. A real packaged upload refreshes generated archives and inventories; it is not necessarily a quick upload of only the changed file.
 
-Successful or cancelled operations remove the temporary files. If a batch still fails after the automatic retries, that batch's archives are kept and the Log shows where; earlier batches are already on QRIScloud. If someone changes files in a folder during the upload, that folder is skipped and listed in the Log, and the rest carries on: run **Synchronise…** later to send it. Do not remove it while an operation is active. Existing loose copies on QRIScloud are not automatically deleted when you later upload an archive.
+Successful or cancelled operations remove the temporary files. If a batch still fails after the automatic retries, that batch's temporary archives are deleted as well; earlier batches are already on QRIScloud, and **Synchronise…** sends the rest later. If someone changes files in a folder during the upload, that folder is skipped and listed in the Log, and the rest carries on: run **Synchronise…** later to send it. Do not remove it while an operation is active. Existing loose copies on QRIScloud are not automatically deleted when you later upload an archive.
 
 Selecting individual local files uploads those selected files without automatic packaging. That is useful when you intentionally need a few separate files, but does not solve storage file-count limits for a large dataset.
 

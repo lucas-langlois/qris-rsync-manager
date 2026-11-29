@@ -50,6 +50,35 @@ def is_excluded_folder_name(name: str) -> bool:
     return is_windows_system_folder(name) or is_app_work_folder(name)
 
 
+# Characters Windows forbids in file names. Cygwin and MSYS2 rsync store each
+# as U+F000 + its code, so a Mac "Icon\r" file (Finder's folder icon) is
+# "Icon" on a Windows drive and "Icon\r" on QRIScloud (checked on L:).
+_WINDOWS_FORBIDDEN_CHARS = [chr(code) for code in range(1, 32)] + list('"*:<>?|')
+_TO_WINDOWS_NAME = str.maketrans({char: chr(0xF000 + ord(char)) for char in _WINDOWS_FORBIDDEN_CHARS})
+_TO_RSYNC_NAME = str.maketrans({chr(0xF000 + ord(char)): char for char in _WINDOWS_FORBIDDEN_CHARS})
+
+
+def remote_name_as_windows(name: str) -> str:
+    """The name a QRIScloud path has on a Windows drive (as MSYS2 rsync writes it)."""
+    return name.translate(_TO_WINDOWS_NAME)
+
+
+def windows_name_for_rsync(name: str) -> str:
+    """The name MSYS2 rsync expects for a Windows name (the reverse mapping)."""
+    return name.translate(_TO_RSYNC_NAME)
+
+
+def write_rsync_file_list(path: str | Path, names) -> Path:
+    """Write an rsync ``--files-from`` list, NUL-separated (use with ``--from0``).
+
+    Names may contain a carriage return (Mac "Icon\\r" files), which a
+    line-based list would split in two.
+    """
+    target = Path(path)
+    target.write_bytes(b"".join(windows_name_for_rsync(name).encode("utf-8") + b"\0" for name in names))
+    return target
+
+
 APP_DIR_NAME = "QRISRsyncManager"
 MSYS2_RSYNC_PATH = Path(r"C:\msys64\usr\bin\rsync.exe")
 MSYS2_SSH_PATH = Path(r"C:\msys64\usr\bin\ssh.exe")

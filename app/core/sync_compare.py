@@ -17,7 +17,14 @@ from .archive_upload import (
     archive_expectations,
 )
 from .file_scan import CancelSignal, FolderScan
-from .paths import app_data_dir, is_excluded_folder_name, is_link_or_junction, path_for_rsync
+from .paths import (
+    app_data_dir,
+    is_excluded_folder_name,
+    is_link_or_junction,
+    path_for_rsync,
+    remote_name_as_windows,
+    windows_name_for_rsync,
+)
 from .profiles import Profile
 from .receipts import RECEIPT_DIR_NAME
 from .remote_dirs import build_remote_ssh_base
@@ -185,26 +192,38 @@ def build_remote_manifest_command(
     return [*build_remote_ssh_base(profile, ssh_path=ssh_path, batch_mode=batch_mode), remote_command]
 
 
+def split_manifest_lines(text: str) -> list[str]:
+    """Split on newlines only. ``str.splitlines`` also splits on a carriage
+    return, which Mac "Icon\\r" files have at the end of their name."""
+    lines = text.split("\n")
+    return [line + "\n" for line in lines[:-1]] + ([lines[-1]] if lines[-1] else [])
+
+
 def parse_remote_manifest(output: str) -> dict[str, FileRecord]:
     collector = RemoteManifestCollector()
-    for raw_line in output.splitlines():
+    for raw_line in split_manifest_lines(output):
         collector.feed_line(raw_line)
     return collector.records
 
 
 def parse_remote_manifest_line(raw_line: str) -> FileRecord | None:
-    """Parse one ``find -printf`` output line, ignoring non-manifest output."""
-    line = raw_line.strip()
-    if not line or line.startswith("** WARNING:"):
+    """Parse one ``find -printf`` output line, ignoring non-manifest output.
+
+    The name is the first field and may itself contain tabs, spaces or a
+    carriage return, so the two numbers are split off the right-hand end.
+    """
+    line = raw_line[:-1] if raw_line.endswith("\n") else raw_line
+    if not line.strip() or line.startswith("** WARNING:"):
         return None
-    parts = line.split("\t", 2)
-    if len(parts) != 3:
+    parts = line.rsplit("\t", 2)
+    if len(parts) != 3 or not parts[0]:
         return None
     relative_path, size_text, modified_text = parts
     try:
-        return FileRecord(relative_path, int(size_text), float(modified_text))
+        record = FileRecord(remote_name_as_windows(relative_path), int(size_text), float(modified_text))
     except ValueError:
         return None
+    return record
 
 
 class RemoteManifestCollector:
@@ -464,18 +483,16 @@ def write_files_from(records: list[FileRecord], name: str = "sync_selection") ->
     temporary_path: Path | None = None
     try:
         with tempfile.NamedTemporaryFile(
-            mode="w",
-            encoding="utf-8",
-            newline="\n",
+            mode="wb",
             delete=False,
             dir=path.parent,
             prefix=f".{path.name}.",
             suffix=".tmp",
         ) as handle:
             temporary_path = Path(handle.name)
+            # NUL-separated for --from0: a name may hold a carriage return.
             for record in records:
-                handle.write(record.relative_path)
-                handle.write("\n")
+                handle.write(windows_name_for_rsync(record.relative_path).encode("utf-8") + b"\0")
             handle.flush()
             os.fsync(handle.fileno())
         temporary_path.replace(path)
@@ -486,7 +503,7 @@ def write_files_from(records: list[FileRecord], name: str = "sync_selection") ->
 
 
 def files_from_argument(path: str | Path, rsync_path: str) -> str:
-    return f"--files-from={path_for_rsync(path, rsync_path)}"
+    return f"--files-from={path_for_rsync(path, rsync_path)}"  # Lists are NUL-separated: pair with --from0.
 
 
 def _clean_remote_path(remote_path: str) -> str:
