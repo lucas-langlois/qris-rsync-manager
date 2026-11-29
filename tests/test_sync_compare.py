@@ -17,6 +17,7 @@ from app.core.sync_compare import (
     parse_remote_manifest,
     parse_remote_manifest_line,
     scan_local_manifest,
+    split_manifest_lines,
     write_files_from,
 )
 
@@ -119,8 +120,34 @@ def test_write_files_from_and_argument(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setenv("APPDATA", str(tmp_path))
     file_list = write_files_from([FileRecord("a.txt", 1, 1.0)], "test")
 
-    assert file_list.read_text(encoding="utf-8") == "a.txt\n"
+    assert file_list.read_bytes() == b"a.txt\0"
     assert files_from_argument(file_list, r"C:\msys64\usr\bin\rsync.exe").startswith("--files-from=/")
+
+
+def test_mac_icon_files_with_a_carriage_return_match_the_windows_copy(tmp_path: Path, monkeypatch) -> None:
+    # Live case: Mac Finder "Icon\r" files. MSYS2 rsync stores them on Windows
+    # as "Icon\uf00d"; QRIScloud lists them with the real carriage return.
+    output = (
+        "part 1/Icon\r\t0\t1594594705.0000000000\n"
+        "part 1/a\tb.txt\t5\t10.0\n"
+        "** WARNING: connection is not using a post-quantum key exchange algorithm.\r\n"
+    )
+    collector = RemoteManifestCollector()
+    for line in split_manifest_lines(output):
+        collector.feed_line(line)
+
+    assert collector.malformed_line_count == 0
+    # A tab is forbidden on Windows too, so it maps the same way.
+    assert set(collector.records) == {"part 1/Icon\uf00d", "part 1/a\uf009b.txt"}
+
+    local = {"part 1/Icon\uf00d": FileRecord("part 1/Icon\uf00d", 0, 1594594705.0)}
+    selection = compare_manifests(local, collector.records)
+    assert not selection.missing and not selection.changed
+
+    # File lists hand rsync the real name, NUL-separated so the \r survives.
+    monkeypatch.setenv("APPDATA", str(tmp_path))
+    file_list = write_files_from([local["part 1/Icon\uf00d"]], "icon")
+    assert file_list.read_bytes() == b"part 1/Icon\r\0"
 
 
 def test_build_remote_manifest_command_is_read_only() -> None:

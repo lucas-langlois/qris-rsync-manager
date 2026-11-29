@@ -208,6 +208,7 @@ Rules:
 - A folder that changes during the upload is skipped and reported (final code 23); the rest continues. rsync 23/24 in the loose phase do not stop the archives.
 - Windows Server deduplicated files (reparse tag 0x80000013) are ordinary files. Use `is_link_or_junction` (`app/core/paths.py`), never the bare reparse-point attribute: only name-surrogate tags (symlinks, junctions) are links. `os.scandir` reports the attribute on dedup files and `os.stat` does not. `DfsrPrivate`, `System Volume Information` and `$RECYCLE.BIN` are left out of scans and uploads.
 - Receipt checksums come from rsync (`TRANSFER_RECORD_OPTIONS`: `--out-format=%i %C %n%L`, `--checksum-choice=md5`), parsed by `TransferCollector`. Never re-read transferred files to hash them (multi-TB uploads); hash locally only files rsync gave no checksum for. md5 is forced because two current rsyncs otherwise pick xxh128. QRIScloud runs rsync 3.4.1 (checked 27 Nov 2026).
+- File names may contain characters Windows forbids (Mac Finder `Icon\r` files). MSYS2 stores them as U+F000 + code on Windows; map QRIScloud names with `remote_name_as_windows` before comparing, and write every `--files-from` list with `write_rsync_file_list` (NUL-separated, `--from0`, real names). Split remote listings on `\n` only, never `str.splitlines`.
 - Do not retry authentication failures automatically.
 - Selected-file uploads are exact and are never packaged.
 

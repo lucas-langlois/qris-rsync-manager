@@ -1523,7 +1523,7 @@ def test_synchronise_runs_ticked_uploads_then_downloads(monkeypatch, tmp_path) -
     assert len(started) == 1
     upload, label, kwargs = started[0]
     assert isinstance(upload, SyncUploadWorker) and label == "Synchronise: upload"
-    assert upload.loose_list.read_text(encoding="utf-8") == "up.txt\n"
+    assert upload.loose_list.read_bytes() == b"up.txt\0"
     assert upload.archive_plan is None
 
     kwargs["after_finish"](upload, 1)  # failed upload: no downloads
@@ -1622,7 +1622,7 @@ def test_expanding_a_folder_lists_it_and_nested_items_can_be_selected(monkeypatc
     assert window._selected_remote_entries() == [nested]
     # Nested files download into the matching local subfolder.
     file_list = window._selected_remote_file_list([nested])
-    assert file_list.read_text(encoding="utf-8") == "raw/photo.jpg\n"
+    assert file_list.read_bytes() == b"raw/photo.jpg\0"
     window.close()
 
 

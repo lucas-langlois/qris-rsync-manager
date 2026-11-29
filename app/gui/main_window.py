@@ -67,7 +67,7 @@ from app.core.file_scan import FolderScan, scan_folder
 from app.core.local_delete import LocalDeleteResult, delete_local_paths
 from app.core.local_move import move_local_paths, plan_local_moves
 from app.core.medici import build_recall_medici_files_command, medici_path_for_remote_path
-from app.core.paths import detect_ssh, is_executable_file
+from app.core.paths import detect_ssh, is_executable_file, write_rsync_file_list
 from app.core.profiles import (
     Profile,
     adapt_profile_to_this_computer,
@@ -111,6 +111,7 @@ from app.core.sync_compare import (
     UPLOAD,
     RemoteManifestCollector,
     build_remote_manifest_command,
+    split_manifest_lines,
     build_sync_plan,
     scan_local_for_sync,
     write_files_from,
@@ -1514,10 +1515,10 @@ class SyncCompareWorker(QObject):
         def consume(text: str, final: bool = False) -> None:
             nonlocal text_buffer, error_tail, line_count
             text_buffer += text
-            lines = text_buffer.splitlines(keepends=True)
+            lines = split_manifest_lines(text_buffer)
             text_buffer = ""
             for index, line in enumerate(lines):
-                if not final and index == len(lines) - 1 and not line.endswith(("\n", "\r")):
+                if not final and index == len(lines) - 1 and not line.endswith("\n"):
                     text_buffer = line
                     continue
                 record = collector.feed_line(line)
@@ -3105,7 +3106,7 @@ class MainWindow(QMainWindow):
         if not files or directories:
             return None
         path = new_log_file("download_visible_files").with_suffix(".txt")
-        path.write_text("\n".join(files) + "\n", encoding="utf-8", newline="\n")
+        write_rsync_file_list(path, files)
         return path
 
     def _visible_remote_file_paths(self) -> list[str]:
@@ -3121,7 +3122,7 @@ class MainWindow(QMainWindow):
         for file in files:
             relative = file.relative_to(root)
             lines.append(relative.as_posix())
-        path.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
+        write_rsync_file_list(path, lines)
         return path
 
     def _selected_remote_file_list(self, entries: list[RemoteEntry]) -> Path:
@@ -3133,7 +3134,7 @@ class MainWindow(QMainWindow):
         base = (self.remote_path_edit.text().strip().rstrip("/") or "") + "/"
         names = [entry.path[len(base):] if entry.path.startswith(base) else entry.name for entry in entries]
         path = new_log_file("download_selected_files").with_suffix(".txt")
-        path.write_text("\n".join(names) + "\n", encoding="utf-8", newline="\n")
+        write_rsync_file_list(path, names)
         return path
 
     def _recall_medici(self) -> None:

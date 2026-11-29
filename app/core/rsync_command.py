@@ -166,7 +166,10 @@ def build_rsync_command(
         # The app's own temporary archive folder, when it is inside the source.
         command.append(f"--exclude={APP_WORK_FOLDER_PATTERN}/")
     if files_from:
-        command.append(f"--files-from={path_for_rsync(files_from, clean.rsync_path)}")
+        # Every list the app writes is NUL-separated (write_rsync_file_list),
+        # because a name may hold a carriage return (Mac "Icon\r" files).
+        # --from0 also affects --exclude-from; the two are never combined.
+        command.extend([f"--files-from={path_for_rsync(files_from, clean.rsync_path)}", "--from0"])
     if exclude_from:
         command.append(f"--exclude-from={path_for_rsync(exclude_from, clean.rsync_path)}")
     command.extend(["-e", build_ssh_transport(clean, ssh_path=ssh_path, batch_mode=batch_mode)])
