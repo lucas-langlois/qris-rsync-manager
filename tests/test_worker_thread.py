@@ -20,7 +20,7 @@ def _workers():
 
 
 @pytest.mark.parametrize("index", range(3), ids=["FallbackCommandWorker", "SyncUploadWorker", "PackagedUploadWorker"])
-def test_workers_run_off_the_gui_thread(monkeypatch, index) -> None:
+def test_workers_run_off_the_gui_thread(monkeypatch, tmp_path, index) -> None:
     """With PySide6 6.12 a plain started.connect(worker.run) ran overridden
     run methods (SyncUploadWorker, FallbackCommandWorker) on the GUI thread,
     which froze the window for a whole Synchronise upload."""
@@ -30,7 +30,7 @@ def test_workers_run_off_the_gui_thread(monkeypatch, index) -> None:
 
     def fake_log_file(_prefix):
         ran_on.append(threading.get_ident())
-        return Path("transfer.log")
+        return tmp_path / "transfer.log"
 
     monkeypatch.setattr(main_window, "new_log_file", fake_log_file)
     worker = _workers()[index]
