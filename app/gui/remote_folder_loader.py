@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable
 
 from PySide6.QtCore import QObject, QThread, Slot
+from app.gui.worker_thread import run_when_started
 
 from app.core.profiles import Profile, fallback_hosts, profile_with_host
 from app.core.remote_dirs import RemoteDirectoryCache, build_list_remote_entries_command
@@ -100,7 +101,7 @@ class RemoteFolderLoader(QObject):
         thread = QThread(self)
         worker.moveToThread(thread)
         worker.finished.connect(self._finished)
-        thread.started.connect(worker.run)
+        run_when_started(thread, worker)
         thread.finished.connect(self._thread_finished)
         thread.finished.connect(thread.deleteLater)
         self.thread = thread

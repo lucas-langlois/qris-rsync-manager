@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
     QTableWidgetItem,
     QVBoxLayout,
 )
+from app.gui.worker_thread import run_when_started
 
 from app.core.askpass import build_askpass_environment, scrub_askpass_environment
 from app.core.profiles import Profile, fallback_hosts, profile_with_host
@@ -233,7 +234,7 @@ class RemoteBrowserDialog(QDialog):
         worker.finished.connect(self._listing_finished)
         thread.finished.connect(self._thread_finished)
         thread.finished.connect(thread.deleteLater)
-        thread.started.connect(worker.run)
+        run_when_started(thread, worker)
         self._thread = thread
         thread.start()
 

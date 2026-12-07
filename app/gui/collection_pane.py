@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (
     QPushButton,
     QVBoxLayout,
 )
+from app.gui.worker_thread import run_when_started
 
 from app.core.profiles import Profile, fallback_hosts, profile_with_host
 from app.core.remote_dirs import RemoteDirectoryCache, RemoteEntry, build_list_remote_entries_command
@@ -265,7 +266,7 @@ class CollectionPane(QGroupBox):
         worker.finished.connect(self._listing_finished)
         thread.finished.connect(self._thread_finished)
         thread.finished.connect(thread.deleteLater)
-        thread.started.connect(worker.run)
+        run_when_started(thread, worker)
         self.list_thread = thread
         self.worker = worker
         self.status_label.setText(f"Loading {requested}...")
