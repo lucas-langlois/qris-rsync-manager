@@ -676,3 +676,80 @@ def test_real_rsync_sends_the_same_files_from_the_loose_list_as_from_the_rules(t
     assert "empty/" in by_list and "site [1]/nested/keep.csv" in by_list
     assert folder_by_list == folder_by_rules
     assert "share/empty/" in folder_by_list and "share/site [1]/nested/keep.csv" in folder_by_list
+
+
+def _built_archive_bytes(root: Path) -> bytes:
+    plan = analyze_upload_tree(root, min_same_type=2)
+    package = build_upload_package(plan)
+    try:
+        return next(package.payload_dir.rglob("*.tar")).read_bytes()
+    finally:
+        package.cleanup()
+
+
+def test_read_ahead_does_not_change_the_archive(monkeypatch, tmp_path: Path) -> None:
+    import app.core.archive_upload as archive_upload
+
+    root = tmp_path / "survey"
+    for index in range(40):
+        _write(root / f"{index:03d}.jpg", bytes([index]) * (index + 1))
+    opened: list[str] = []
+    real_read_ahead = archive_upload._read_ahead
+
+    def recording(folder, names, cancel_event=None):
+        opened.extend(names)
+        real_read_ahead(folder, names, cancel_event)
+
+    monkeypatch.setattr(archive_upload, "_read_ahead", recording)
+    warmed = _built_archive_bytes(root)
+    assert len(opened) == 40
+
+    monkeypatch.setattr(archive_upload, "_read_ahead", lambda *_args, **_kwargs: None)
+    assert _built_archive_bytes(root) == warmed
+
+
+def test_read_ahead_skips_big_files_ignores_errors_and_stops_on_cancel(monkeypatch, tmp_path: Path) -> None:
+    import app.core.archive_upload as archive_upload
+
+    for index in range(20):
+        _write(tmp_path / f"{index}.jpg", b"x")
+    names = [f"{index}.jpg" for index in range(20)]
+
+    # A missing file is tar's to report, never the read-ahead's.
+    archive_upload._read_ahead(tmp_path, [*names, "gone.jpg"])
+
+    opened: list[str] = []
+    real_open = open
+
+    def counting_open(path, *args, **kwargs):
+        opened.append(str(path))
+        return real_open(path, *args, **kwargs)
+
+    monkeypatch.setattr("builtins.open", counting_open)
+    cancelled = threading.Event()
+    cancelled.set()
+    archive_upload._read_ahead(tmp_path, names, cancelled)
+    assert opened == []
+
+    # Too few files to be worth starting readers for.
+    archive_upload._read_ahead(tmp_path, names[: archive_upload.READ_AHEAD_MIN_FILES - 1])
+    assert opened == []
+
+    archive_upload._read_ahead(tmp_path, names)
+    assert len(opened) == 20
+
+
+def test_only_small_members_are_read_ahead(monkeypatch, tmp_path: Path) -> None:
+    import app.core.archive_upload as archive_upload
+
+    root = tmp_path / "survey"
+    for index in range(20):
+        _write(root / f"{index:02d}.jpg", b"x")
+    _write(root / "big.jpg", b"x" * 64)
+    monkeypatch.setattr(archive_upload, "READ_AHEAD_MAX_FILE_BYTES", 8)
+    seen: list[str] = []
+    monkeypatch.setattr(archive_upload, "_read_ahead", lambda _folder, names, _cancel=None: seen.extend(names))
+
+    _built_archive_bytes(root)
+
+    assert len(seen) == 20 and "big.jpg" not in seen

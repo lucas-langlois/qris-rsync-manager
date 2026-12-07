@@ -12,6 +12,7 @@ import time
 import uuid
 from hashlib import sha256
 from collections.abc import Callable, Iterator
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
@@ -49,6 +50,14 @@ NATIVE_TAR_BLOCKING_FACTOR = 2048
 NATIVE_TAR_POLL_SECONDS = 0.2
 NATIVE_TAR_STOP_SECONDS = 5.0
 NATIVE_TAR_COMMAND_LIMIT = 30_000
+# Before each tar command, its small members are read by several readers at
+# once, so tar finds them in the Windows file cache. tar reads one file at a
+# time, and opening each small file on a hard disk or a share is slow. With
+# read-ahead, real builds were 1.3x to 2x faster (7 Dec 2026, see AGENTS.md).
+# Bigger files gain nothing and would only be read twice.
+READ_AHEAD_THREADS = 8
+READ_AHEAD_MAX_FILE_BYTES = 2 * 1_048_576
+READ_AHEAD_MIN_FILES = 16
 
 # Extensions that name the same file type.
 TYPE_ALIASES = {".jpeg": ".jpg", ".tiff": ".tif", ".mpeg": ".mpg", ".html": ".htm"}
@@ -832,7 +841,16 @@ def _write_tar(
         last_report = 0.0
         last_percent = -5
         total_bytes = max(1, sum(member.size for member in members))
+        small = {
+            member.path.relative_to(source_folder).as_posix()
+            for member in members
+            if member.size <= READ_AHEAD_MAX_FILE_BYTES
+        }
         for batch_number, command in enumerate(commands, start=1):
+            _raise_if_cancelled(cancel_event)
+            # One command's members at a time (about 900 names), so the cache
+            # never has to hold more than tar is about to read.
+            _read_ahead(source_folder, [name for name in command[command.index("--") + 1:] if name in small], cancel_event)
             _raise_if_cancelled(cancel_event)
             process = subprocess.Popen(
                 command,
@@ -890,6 +908,30 @@ def _write_tar(
         except FileNotFoundError:
             pass
         raise
+
+
+def _read_ahead(folder: Path, names: list[str], cancel_event: CancelSignal | None = None) -> None:
+    """Read *names* with several readers so they are in the file cache for tar.
+
+    Only a speed-up: the data is thrown away, every error is ignored (tar
+    reports a file it cannot read), and all readers have stopped on return.
+    """
+    if len(names) < READ_AHEAD_MIN_FILES:
+        return
+
+    def read(name: str) -> None:
+        if cancel_event and cancel_event.is_set():
+            return
+        try:
+            with open(_windows_io_path(folder / name), "rb", buffering=0) as handle:
+                while handle.read(1_048_576):
+                    pass
+        except OSError:
+            pass
+
+    with ThreadPoolExecutor(READ_AHEAD_THREADS) as pool:
+        for _ in pool.map(read, names):
+            pass
 
 
 def _native_tar_commands(
