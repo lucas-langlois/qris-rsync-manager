@@ -268,6 +268,14 @@ dist\QRISRsyncManager.exe
 
 The packaged app should detect MSYS2 rsync/ssh on startup and allow custom executable paths.
 
+### Git workflow
+
+- Work on a branch, never commit straight to `main`.
+- When the work is done and tested, always push the branch, open a PR and merge it into `main` with a merge commit (not squash). Do not leave PRs open waiting for the user unless they ask.
+- For stacked PRs, merge the bottom one first, then point the next one at `main` and check it is still mergeable before merging it.
+- After merging, switch the local copy to `main` and pull, so local `main` matches GitHub.
+- Once a branch is merged, delete it on GitHub and locally (`git push origin --delete <branch>`, `git branch -d <branch>`), after checking it is contained in `origin/main`.
+
 ### Release notes
 
 Release notes go in the GitHub release description only (`gh release create ... --notes-file <file outside the repo>`). Never commit `RELEASE_NOTES_*.md` or similar notes files to the repository. Attach `QRISRsyncManager.exe` and the guide PDF to the release.
