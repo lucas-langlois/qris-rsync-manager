@@ -126,7 +126,7 @@ Profile export and import (`export_profiles`, `read_profile_file`, `adapt_profil
 
 Keep GUI code in `app/gui/` and core logic in `app/core/`.
 
-Long-running work must never freeze the GUI. Use worker threads for:
+Long-running work must never freeze the GUI. Start every worker with `run_when_started(thread, worker)` (`app/gui/worker_thread.py`), never `thread.started.connect(worker.run)`: with PySide6 6.12 the plain connection runs an overridden `run` (`SyncUploadWorker`, `FallbackCommandWorker`) on the GUI thread even after `moveToThread`, which froze the window for a whole Synchronise upload. A test enforces this. Use worker threads for:
 
 - SSH tests
 - remote directory listing

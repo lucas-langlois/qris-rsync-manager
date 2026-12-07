@@ -43,6 +43,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
+from app.gui.worker_thread import run_when_started
 
 from app.core.askpass import (
     build_askpass_environment,
@@ -2709,7 +2710,7 @@ class MainWindow(QMainWindow):
         thread.request_id = request_id
         thread.finished.connect(self._remote_thread_finished)
         thread.finished.connect(thread.deleteLater)
-        thread.started.connect(worker.run)
+        run_when_started(thread, worker)
         self.remote_thread = thread
         self.remote_worker = worker
         thread.start()
@@ -3336,7 +3337,7 @@ class MainWindow(QMainWindow):
         worker.finished.connect(worker.deleteLater)
         thread.finished.connect(thread.deleteLater)
         thread.finished.connect(self._compare_thread_finished)
-        thread.started.connect(worker.run)
+        run_when_started(thread, worker)
         self.compare_thread = thread
         self.compare_worker = worker
         thread.start()
@@ -4095,7 +4096,7 @@ class MainWindow(QMainWindow):
         worker.finished.connect(self._worker_finished)
         thread.finished.connect(self._current_thread_finished)
         thread.finished.connect(thread.deleteLater)
-        thread.started.connect(worker.run)
+        run_when_started(thread, worker)
         self.current_thread = thread
         self.current_worker = worker
         self.current_label = label

@@ -705,9 +705,9 @@ dist\QRIS_Rsync_Manager_Windows_Guide.pdf
 After building the executable:
 
 ```powershell
-git tag v1.3.7
-git push origin main v1.3.7
-gh release create v1.3.7 .\dist\QRISRsyncManager.exe .\dist\QRIS_Rsync_Manager_Windows_Guide.pdf --title "QRIS Rsync Manager v1.3.7" --notes-file <notes outside the repo>
+git tag v1.3.8
+git push origin main v1.3.8
+gh release create v1.3.8 .\dist\QRISRsyncManager.exe .\dist\QRIS_Rsync_Manager_Windows_Guide.pdf --title "QRIS Rsync Manager v1.3.8" --notes-file <notes outside the repo>
 ```
 
 Release notes live only in the GitHub release description. Do not add `RELEASE_NOTES_*.md` files to the repository; write the notes in a temporary file outside the repo (or use `--notes` / the web editor).

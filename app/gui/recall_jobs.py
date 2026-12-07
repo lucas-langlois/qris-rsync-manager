@@ -28,6 +28,7 @@ from PySide6.QtWidgets import (
     QTableWidgetItem,
     QVBoxLayout,
 )
+from app.gui.worker_thread import run_when_started
 
 from app.core.askpass import (
     build_askpass_environment,
@@ -258,7 +259,7 @@ class RecallJobsDialog(QDialog):
         worker.finished.connect(on_done)
         worker.finished.connect(thread.quit)
         worker.finished.connect(worker.deleteLater)
-        thread.started.connect(worker.run)
+        run_when_started(thread, worker)
         thread.finished.connect(self._thread_finished)
         thread.finished.connect(thread.deleteLater)
         self.thread, self.worker = thread, worker
