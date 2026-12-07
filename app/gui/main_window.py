@@ -452,10 +452,21 @@ class PackagedUploadWorker(QObject):
                 build_archives=False,
                 include_source_directory=self.include_source_directory,
                 skip_changed=self._changed_folders,
+                write_loose_list=True,
             )
             if self._cancelled.is_set():
                 code = 130
                 return
+            # The loose pass gets an exact list, so rsync never walks the
+            # archived files. Listed names start at the root's parent when the
+            # root folder itself is uploaded.
+            loose_source = (
+                self.plan.root.parent
+                if package.loose_list and self.include_source_directory
+                else self.plan.root
+            )
+            for folder in package.unreadable_folders:
+                self._emit(f"Could not read this folder, so its contents were not sent: {folder}\n")
             if self._changed_folders:
                 self._emit(
                     f"{len(self._changed_folders):,} folder(s) changed since the scan and will be skipped; "
@@ -486,12 +497,13 @@ class PackagedUploadWorker(QObject):
             code = self._run_transfer_with_retries(
                 lambda attempt_profile, is_retry: build_rsync_command(
                     attempt_profile,
-                    self.plan.root,
+                    loose_source,
                     remote_path=self.remote_path,
                     dry_run=self.dry_run,
                     ssh_path=self.ssh_path,
                     batch_mode=not bool(self.passphrase),
-                    exclude_from=package.exclude_file,
+                    files_from=package.loose_list,
+                    exclude_from=None if package.loose_list else package.exclude_file,
                     direction="upload",
                     include_source_directory=self.include_source_directory,
                     resume_partial=is_retry and not self.dry_run,
@@ -500,6 +512,8 @@ class PackagedUploadWorker(QObject):
                 log_file,
                 "Uploading non-archived files and folders",
             )
+            if code == 0 and package.unreadable_folders:
+                code = 23  # rsync's own code for "some files could not be read"
             if self.dry_run:
                 # No TAR is materialised for comparisons: the loose dry-run
                 # covers retained files, while planned archive payload is logged.
