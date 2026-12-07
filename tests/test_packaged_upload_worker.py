@@ -44,8 +44,10 @@ def test_packaged_worker_uploads_loose_tree_then_archive_payload_and_cleans_up(m
 
     assert results == [0]
     assert len(commands) == 2
-    assert any(part.startswith("--exclude-from=") for part in commands[0])
-    assert not any(part.startswith("--exclude-from=") for part in commands[1])
+    # The loose pass is an exact list: rsync never walks the archived files.
+    assert any(part.startswith("--files-from=") for part in commands[0])
+    assert not any(part.startswith("--exclude-from=") for part in commands[0])
+    assert not any(part.startswith("--files-from=") for part in commands[1])
     assert not list(tmp_path.glob(".source.qris-upload-*"))
 
 
@@ -112,8 +114,9 @@ def test_packaged_worker_preserves_source_folder_for_both_upload_phases(monkeypa
     worker.run()
 
     assert len(commands) == 2
-    assert commands[0][-2].endswith("source")
-    assert not commands[0][-2].endswith("/")
+    # Listed names start with "source/", so rsync is given the parent folder.
+    assert commands[0][-2].rstrip("/").endswith(tmp_path.name)
+    assert any(part.startswith("--files-from=") for part in commands[0])
     assert commands[0][-1] == "user@ssh1.qriscloud.org.au:/data/Q0101/"
     assert commands[1][-1] == "user@ssh1.qriscloud.org.au:/data/Q0101/source/"
 
@@ -454,3 +457,40 @@ def test_packaged_worker_writes_receipt_with_loose_files_and_archives(monkeypatc
     assert by_path["notes.txt"]["md5"] == hashlib.md5(b"loose").hexdigest()
     assert by_path["source_jpg.tar"]["md5"] == tar_hash[0]
     assert receipt["status"] == "complete"
+
+
+def test_loose_pass_uses_the_file_list_and_reports_unreadable_folders(monkeypatch, tmp_path: Path) -> None:
+    plan = _plan(tmp_path)
+    profile = Profile(name="Q0101", username="user", host="host", rsync_path="rsync.exe")
+    worker = PackagedUploadWorker(profile, plan, "/data/Q0101", dry_run=True, include_source_directory=True)
+    work_dir = tmp_path / "list-work"
+    payload_dir = work_dir / "payload"
+    payload_dir.mkdir(parents=True)
+    loose_list = work_dir / "loose-files.list"
+    loose_list.write_bytes(b"source\0")
+    locked = plan.root / "locked"
+    package = UploadPackage(work_dir, payload_dir, work_dir / "exclude", 1, 1, (), loose_list, (locked,))
+    prep_kwargs: dict[str, object] = {}
+    monkeypatch.setattr(
+        "app.gui.main_window.prepare_upload_package",
+        lambda _plan, **kwargs: prep_kwargs.update(kwargs) or package,
+    )
+    monkeypatch.setattr(worker, "_available_profile", lambda *args, **kwargs: profile)
+    commands: list[list[str]] = []
+    monkeypatch.setattr(worker.runner, "run", lambda command, *_args, **_kwargs: commands.append(command) or 0)
+    output: list[str] = []
+    results: list[int] = []
+    worker.output.connect(output.append)
+    worker.finished.connect(results.append)
+
+    worker.run()
+
+    assert prep_kwargs["write_loose_list"] is True
+    command = commands[0]
+    assert any(item.startswith("--files-from=") for item in command) and "--from0" in command
+    assert not any(item.startswith("--exclude-from=") for item in command)
+    # Names in the list start with the root folder, so rsync is given its parent.
+    assert command[-2].rstrip("/").endswith(plan.root.parent.name)
+    assert command[-1] == "user@host:/data/Q0101/"
+    assert any(str(locked) in message for message in output)
+    assert results == [23]

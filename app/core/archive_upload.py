@@ -11,7 +11,7 @@ import tempfile
 import time
 import uuid
 from hashlib import sha256
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
@@ -24,6 +24,7 @@ from .paths import (
     is_link_or_junction,
     APP_WORK_FOLDER_MARKER,
     is_excluded_folder_name,
+    write_rsync_file_list,
 )
 from .receipts import RECEIPT_DIR_NAME
 
@@ -162,6 +163,10 @@ class UploadPackage:
     archive_count: int
     inventory_count: int
     planned_groups: tuple[ArchiveGroupPlan, ...] = ()
+    # Exact --files-from list for the loose-file pass (write_loose_list=True).
+    loose_list: Path | None = None
+    # Folders that could not be listed for it; their contents were not sent.
+    unreadable_folders: tuple[Path, ...] = ()
 
     def cleanup(self) -> str | None:
         try:
@@ -298,8 +303,12 @@ def prepare_upload_package(
     include_source_directory: bool = False,
     work_parent: Path | None = None,
     skip_changed: list[Path] | None = None,
+    write_loose_list: bool = False,
 ) -> UploadPackage:
     """Prepare archive exclusions and, optionally, the TAR payload.
+
+    With *write_loose_list*, the package also holds ``loose_list``: the exact
+    ``--files-from`` list for the loose-file pass (see ``_loose_upload_names``).
 
     *work_parent* is where the temporary folder is made; by default beside the
     upload folder (see ``plan_archive_batches``).
@@ -339,6 +348,7 @@ def prepare_upload_package(
     work_dir = _make_work_dir(source_parent, _work_directory_prefix(plan.root))
     payload_dir = work_dir / "payload"
     exclude_file = work_dir / "archived-files.exclude"
+    loose_by_folder: dict[Path, frozenset[str]] = {}
     payload_dir.mkdir()
     package = UploadPackage(work_dir, payload_dir, exclude_file, 0, 0, tuple(plan.groups))
     try:
@@ -353,6 +363,7 @@ def prepare_upload_package(
                     if skip_changed is None:
                         raise
                     skip_changed.append(folder_plan.folder)
+                    loose_by_folder[folder_plan.folder] = frozenset()
                     exclusions.writelines(_folder_filter_rules(plan, folder_plan, [], include_source_directory))
                     continue
                 member_map = dict(_archive_parts(snapshots, plan.max_part_bytes, plan.min_same_type))
@@ -375,13 +386,26 @@ def prepare_upload_package(
                         archive_count += 1
                         inventory_count += 1
                 archived = {member.path for members in member_map.values() for member in members}
+                loose_by_folder[folder_plan.folder] = frozenset(
+                    item.path.name for item in snapshots if item.path not in archived
+                )
                 exclusions.writelines(
                     _folder_filter_rules(
                         plan, folder_plan, [item for item in snapshots if item.path not in archived],
                         include_source_directory,
                     )
                 )
-        return UploadPackage(work_dir, payload_dir, exclude_file, archive_count, inventory_count, tuple(plan.groups))
+        loose_list: Path | None = None
+        unreadable: list[Path] = []
+        if write_loose_list:
+            loose_list = write_rsync_file_list(
+                work_dir / "loose-files.list",
+                _loose_upload_names(plan, loose_by_folder, include_source_directory, unreadable, cancel_event),
+            )
+        return UploadPackage(
+            work_dir, payload_dir, exclude_file, archive_count, inventory_count, tuple(plan.groups),
+            loose_list, tuple(unreadable),
+        )
     except Exception as exc:
         cleanup_error = package.cleanup()
         if cleanup_error:
@@ -1084,6 +1108,57 @@ def _folder_filter_rules(
         rules.append(f"+ {base}{_escape_rsync_pattern(item.path.name)}\n")
     rules.append(f"- {base}*\n")
     return rules
+
+
+def _loose_upload_names(
+    plan: UploadArchivePlan,
+    loose_by_folder: dict[Path, frozenset[str]],
+    include_source_directory: bool,
+    unreadable: list[Path],
+    cancel_event: CancelSignal | None = None,
+) -> Iterator[str]:
+    """Every folder and non-archived file under the root, for ``--files-from``.
+
+    rsync stats a file before it applies an exclude rule, and MSYS2 opens each
+    file it stats to see if it is a program. On a USB disk that was 50-100
+    files a second: about 35 minutes for a tree of 146,000 archived files and
+    713 loose ones. A dry run through this list took 19 seconds (7 Dec 2026).
+
+    *loose_by_folder* gives, for each archived folder, the names of its files
+    that stay loose (none for a folder that changed); nothing else directly in
+    such a folder is listed, as with the exclude rules. Folders are listed so
+    empty ones are still created. Elsewhere links and junctions are listed,
+    not entered, as rsync treats them. Names are relative to the folder rsync is given: the
+    root, or its parent when the root folder itself is uploaded.
+    """
+    top = plan.root.name if include_source_directory else ""
+    if top:
+        yield top
+    pending = [(plan.root, f"{top}/" if top else "")]
+    while pending:
+        _raise_if_cancelled(cancel_event)
+        folder, prefix = pending.pop()
+        keep = loose_by_folder.get(folder)
+        try:
+            iterator = os.scandir(folder)
+        except OSError:
+            unreadable.append(folder)
+            continue
+        with iterator:
+            for entry in iterator:
+                _raise_if_cancelled(cancel_event)
+                try:
+                    info = entry.stat(follow_symlinks=False)
+                    is_folder = stat_module.S_ISDIR(info.st_mode) and not _is_reparse(info)
+                except OSError:
+                    is_folder = False  # listed anyway, so rsync reports it
+                if is_folder:
+                    if entry.name == RECEIPT_DIR_NAME or is_excluded_folder_name(entry.name):
+                        continue
+                    pending.append((Path(entry.path), f"{prefix}{entry.name}/"))
+                elif keep is not None and entry.name not in keep:
+                    continue  # archived folder: only its loose files are sent
+                yield prefix + entry.name
 
 
 def _escape_rsync_pattern(path: str) -> str:

@@ -575,3 +575,104 @@ def test_real_rsync_sends_exactly_the_loose_files(tmp_path: Path) -> None:
         package.cleanup()
     sent = {line for line in output.splitlines() if line and not line.endswith("/")}
     assert sent == {"loose.txt", "other/g.jpg", "site [1]/notes [v2].docx", "site [1]/nested/keep.csv"}
+
+
+def _loose_names(package) -> list[str]:
+    return sorted(name.decode("utf-8") for name in package.loose_list.read_bytes().split(b"\0") if name)
+
+
+def test_loose_list_names_every_folder_and_only_the_loose_files(tmp_path: Path) -> None:
+    root = tmp_path / "share"
+    for name in ("a.jpg", "b.jpg", "c.jpg", "a.xmp", "notes.docx"):
+        _write(root / "site" / name, b"x")
+    _write(root / "loose.txt", b"x")
+    _write(root / ".qris-receipts" / "old.json", b"x")
+    _write(root / "DfsrPrivate" / "x.bin", b"x")
+    (root / "empty").mkdir()
+    plan = analyze_upload_tree(root, min_same_type=2)
+
+    package = prepare_upload_package(plan, build_archives=False, write_loose_list=True)
+    try:
+        assert _loose_names(package) == ["empty", "loose.txt", "site", "site/notes.docx"]
+        assert package.unreadable_folders == ()
+    finally:
+        package.cleanup()
+
+    # Uploading the folder itself: names start at its parent.
+    package = prepare_upload_package(
+        plan, build_archives=False, write_loose_list=True, include_source_directory=True
+    )
+    try:
+        assert _loose_names(package) == [
+            "share", "share/empty", "share/loose.txt", "share/site", "share/site/notes.docx",
+        ]
+    finally:
+        package.cleanup()
+
+
+def test_loose_list_leaves_out_every_file_of_a_changed_folder(tmp_path: Path) -> None:
+    root = tmp_path / "share"
+    for name in ("a.jpg", "b.jpg", "c.jpg", "notes.docx"):
+        _write(root / "site" / name, b"x")
+    _write(root / "site" / "inner" / "keep.csv", b"x")
+    plan = analyze_upload_tree(root, min_same_type=2)
+    _write(root / "site" / "a.jpg", b"edited")
+    changed: list[Path] = []
+
+    package = prepare_upload_package(plan, build_archives=False, write_loose_list=True, skip_changed=changed)
+    try:
+        assert changed == [root / "site"]
+        assert _loose_names(package) == ["site", "site/inner", "site/inner/keep.csv"]
+    finally:
+        package.cleanup()
+
+
+@pytest.mark.skipif(not Path(r"C:\msys64\usr\bin\rsync.exe").is_file(), reason="MSYS2 rsync is not installed")
+def test_real_rsync_sends_the_same_files_from_the_loose_list_as_from_the_rules(tmp_path: Path) -> None:
+    import subprocess
+
+    from app.core.paths import path_for_rsync
+
+    rsync = r"C:\msys64\usr\bin\rsync.exe"
+    root = tmp_path / "share"
+    for name in ("a.jpg", "b.jpg", "c.jpg", "a.xmp", "notes [v2].docx"):
+        _write(root / "site [1]" / name, b"x")
+    for name in ("d.jpg", "e.jpg", "f.jpg"):
+        _write(root / "site [1]" / "nested" / name, b"x")
+    _write(root / "site [1]" / "nested" / "keep.csv", b"x")
+    _write(root / "loose.txt", b"x")
+    _write(root / "other" / "g.jpg", b"x")
+    (root / "empty").mkdir()
+    plan = analyze_upload_tree(root, min_same_type=2)
+    package = prepare_upload_package(plan, build_archives=False, write_loose_list=True)
+    # Uploading the folder itself: the rules walk "share", the list starts at its parent.
+    with_folder = prepare_upload_package(
+        plan, build_archives=False, write_loose_list=True, include_source_directory=True
+    )
+    destination = path_for_rsync(tmp_path / "dest", rsync) + "/"
+
+    def sent(source: str, *options: str) -> set[str]:
+        output = subprocess.run(
+            [rsync, "-a", "-n", "--out-format=%n", *options, source, destination],
+            capture_output=True, text=True, check=True,
+        ).stdout
+        return {line for line in output.splitlines() if line and line != "./"}
+
+    def rules(item) -> str:
+        return f"--exclude-from={path_for_rsync(item.exclude_file, rsync)}"
+
+    def listed(item) -> tuple[str, str]:
+        return f"--files-from={path_for_rsync(item.loose_list, rsync)}", "--from0"
+
+    try:
+        by_rules = sent(path_for_rsync(root, rsync) + "/", rules(package))
+        by_list = sent(path_for_rsync(root, rsync) + "/", *listed(package))
+        folder_by_rules = sent(path_for_rsync(root, rsync), rules(with_folder))
+        folder_by_list = sent(path_for_rsync(root.parent, rsync) + "/", *listed(with_folder))
+    finally:
+        package.cleanup()
+        with_folder.cleanup()
+    assert by_list == by_rules
+    assert "empty/" in by_list and "site [1]/nested/keep.csv" in by_list
+    assert folder_by_list == folder_by_rules
+    assert "share/empty/" in folder_by_list and "share/site [1]/nested/keep.csv" in folder_by_list

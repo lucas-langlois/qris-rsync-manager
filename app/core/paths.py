@@ -75,7 +75,9 @@ def write_rsync_file_list(path: str | Path, names) -> Path:
     line-based list would split in two.
     """
     target = Path(path)
-    target.write_bytes(b"".join(windows_name_for_rsync(name).encode("utf-8") + b"\0" for name in names))
+    with target.open("wb") as handle:  # streamed: a list can hold over a million names
+        for name in names:
+            handle.write(windows_name_for_rsync(name).encode("utf-8") + b"\0")
     return target
 
 
