@@ -268,6 +268,10 @@ dist\QRISRsyncManager.exe
 
 The packaged app should detect MSYS2 rsync/ssh on startup and allow custom executable paths.
 
+### Release notes
+
+Release notes go in the GitHub release description only (`gh release create ... --notes-file <file outside the repo>`). Never commit `RELEASE_NOTES_*.md` or similar notes files to the repository. Attach `QRISRsyncManager.exe` and the guide PDF to the release.
+
 ### Shared distribution folders
 
 Users run the app from shared team folders, not from GitHub downloads. After every new executable build that is meant for users, copy both `dist\QRISRsyncManager.exe` and `dist\QRIS_Rsync_Manager_Windows_Guide.pdf` to **both** folders:

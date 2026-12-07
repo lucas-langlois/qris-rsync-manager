@@ -55,7 +55,7 @@ On first launch, Windows may show a security warning because this is not yet a c
 - Unicode and long Windows/UNC path support for packaged uploads
 - Logs saved to `%APPDATA%\QRISRsyncManager\logs`
 
-See [the v1.3.1 release notes](RELEASE_NOTES_v1.3.1.md) for tape status, Bunya recall jobs and the new button layout, [the v1.3.0 release notes](RELEASE_NOTES_v1.3.0.md) for the Synchronise window and folder trees, [the v1.2.0 release notes](RELEASE_NOTES_v1.2.0.md) for collection-to-collection copies and file management, [the v1.1.0 release notes](RELEASE_NOTES_v1.1.0.md) for transfer receipts and type-based archiving, [the v1.0.2 release notes](RELEASE_NOTES_v1.0.2.md) for recovery and Unicode fixes, and [the v1.0.0 release notes](RELEASE_NOTES_v1.0.0.md) for the complete feature list since v0.2.0.
+Release notes for every version are on the [GitHub releases page](https://github.com/lucas-langlois/qris-rsync-manager/releases).
 
 ## Install MSYS2, rsync, and SSH
 
@@ -705,10 +705,12 @@ dist\QRIS_Rsync_Manager_Windows_Guide.pdf
 After building the executable:
 
 ```powershell
-git tag v1.3.1
-git push origin main v1.3.1
-gh release create v1.3.1 .\dist\QRISRsyncManager.exe --title "QRIS Rsync Manager v1.3.1" --notes-file .\RELEASE_NOTES_v1.3.1.md
+git tag v1.3.7
+git push origin main v1.3.7
+gh release create v1.3.7 .\dist\QRISRsyncManager.exe .\dist\QRIS_Rsync_Manager_Windows_Guide.pdf --title "QRIS Rsync Manager v1.3.7" --notes-file <notes outside the repo>
 ```
+
+Release notes live only in the GitHub release description. Do not add `RELEASE_NOTES_*.md` files to the repository; write the notes in a temporary file outside the repo (or use `--notes` / the web editor).
 
 If GitHub CLI is not authenticated:
 
