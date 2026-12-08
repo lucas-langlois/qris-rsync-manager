@@ -335,6 +335,10 @@ the other QRIScloud SSH host first and uses rsync block matching on recovery so
 matching data already received can be reused. Authentication failures are not
 automatically retried.
 
+If no QRIScloud host answers before a batch (or the loose-file pass) starts,
+the app waits 1, 3 and then 5 minutes, checking again after each wait, before
+it gives up. Earlier batches stay on QRIScloud either way.
+
 Automatic packaging applies to the current folder and to one explicitly selected
 folder. Uploading individually selected files remains an exact selected-file
 operation and does not package them. Folder uploads preserve the selected or
@@ -705,9 +709,9 @@ dist\QRIS_Rsync_Manager_Windows_Guide.pdf
 After building the executable:
 
 ```powershell
-git tag v1.3.8
-git push origin main v1.3.8
-gh release create v1.3.8 .\dist\QRISRsyncManager.exe .\dist\QRIS_Rsync_Manager_Windows_Guide.pdf --title "QRIS Rsync Manager v1.3.8" --notes-file <notes outside the repo>
+git tag v1.3.9
+git push origin main v1.3.9
+gh release create v1.3.9 .\dist\QRISRsyncManager.exe .\dist\QRIS_Rsync_Manager_Windows_Guide.pdf --title "QRIS Rsync Manager v1.3.9" --notes-file <notes outside the repo>
 ```
 
 Release notes live only in the GitHub release description. Do not add `RELEASE_NOTES_*.md` files to the repository; write the notes in a temporary file outside the repo (or use `--notes` / the web editor).

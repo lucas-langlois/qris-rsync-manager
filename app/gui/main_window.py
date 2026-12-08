@@ -397,6 +397,12 @@ class PackagedUploadWorker(QObject):
     # and repeatedly retrying a rejected key can trigger QRIScloud throttling.
     RETRYABLE_RSYNC_EXIT_CODES = frozenset({10, 12, 30, 35})
     RETRY_DELAYS_SECONDS = (10, 30, 60)
+    # Waits before checking QRIScloud again when no host answers before a
+    # transfer starts (a batch or the loose pass). Seen on 8 Dec 2026: both
+    # hosts timed out once between batches and the rest of the upload was
+    # abandoned. Only connection timeouts and refusals wait, never
+    # authentication failures.
+    HOST_WAIT_SECONDS = (60, 180, 300)
     # rsync 23 (some files unreadable) and 24 (files vanished, normal on a
     # share in use) still let the archives go up; the final code reports it.
     CONTINUE_AFTER_LOOSE_CODES = frozenset({0, 23, 24})
@@ -721,6 +727,28 @@ class PackagedUploadWorker(QObject):
         self._emit(f"No QRIScloud SSH host was available {phase}.\n")
         return None
 
+    def _wait_for_host(self, phase: str) -> Profile | None:
+        """Check QRIScloud again after waiting, when no host answered in time.
+
+        Gives up at once after an authentication or other non-network failure,
+        and when Stop is pressed during a wait.
+        """
+        rounds = len(self.HOST_WAIT_SECONDS)
+        for round_number, delay in enumerate(self.HOST_WAIT_SECONDS, start=1):
+            if self._cancelled.is_set() or not self._host_checks_retryable:
+                return None
+            minutes = max(1, round(delay / 60))
+            self._emit(
+                f"QRIScloud did not answer in time. Waiting {minutes} minute(s), then checking again "
+                f"({round_number} of {rounds}). Press Stop to cancel.\n"
+            )
+            if self._cancelled.wait(delay):
+                return None
+            profile = self._available_profile(phase=phase)
+            if profile is not None:
+                return profile
+        return None
+
     def _run_transfer_with_retries(self, command_builder, log_file: Path, message: str) -> int:
         last_code: int | None = None
         previous_host: str | None = None
@@ -734,6 +762,8 @@ class PackagedUploadWorker(QObject):
                 else f"before retry {attempt_index + 1} of {attempt_count} for {message.lower()}"
             )
             attempt_profile = self._available_profile(phase=phase, avoid_host=previous_host)
+            if attempt_profile is None and last_code is None:
+                attempt_profile = self._wait_for_host(phase)
             if attempt_profile is None:
                 if self._cancelled.is_set():
                     return 130
