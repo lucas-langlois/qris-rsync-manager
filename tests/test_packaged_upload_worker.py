@@ -494,3 +494,79 @@ def test_loose_pass_uses_the_file_list_and_reports_unreadable_folders(monkeypatc
     assert command[-1] == "user@host:/data/Q0101/"
     assert any(str(locked) in message for message in output)
     assert results == [23]
+
+
+def _host_wait_worker(monkeypatch, tmp_path: Path, checks: list[CommandResult]):
+    profile = Profile(name="test", username="user", host="host")
+    worker = PackagedUploadWorker(profile, _plan(tmp_path), "/data/Q0101", dry_run=False)
+    remaining = iter(checks)
+    seen: list[CommandResult] = []
+
+    def ssh_test(*_args, **_kwargs):
+        result = next(remaining)
+        seen.append(result)
+        return result
+
+    monkeypatch.setattr("app.gui.main_window.run_ssh_test", ssh_test)
+    commands: list[list[str]] = []
+    monkeypatch.setattr(worker, "_run_command", lambda command, *_args: commands.append(command) or 0)
+    delays: list[float] = []
+    output: list[str] = []
+    worker.output.connect(output.append)
+    return worker, seen, commands, delays, output
+
+
+def test_waits_for_qriscloud_when_no_host_answers_before_a_batch(monkeypatch, tmp_path: Path) -> None:
+    timeout = CommandResult(124, "SSH test timed out after 30 seconds.")
+    worker, seen, commands, delays, output = _host_wait_worker(
+        monkeypatch, tmp_path, [timeout, timeout, CommandResult(0, "OK")]
+    )
+    monkeypatch.setattr(worker._cancelled, "wait", lambda delay: delays.append(delay) or False)
+
+    result = worker._run_transfer_with_retries(lambda *_args: ["rsync"], tmp_path / "unused.log", "Upload")
+
+    assert result == 0
+    assert delays == [60, 180]
+    assert commands == [["rsync"]]
+    assert sum("Waiting" in line for line in output) == 2
+
+
+def test_gives_up_after_the_last_host_wait(monkeypatch, tmp_path: Path) -> None:
+    timeout = CommandResult(124, "SSH test timed out after 30 seconds.")
+    worker, seen, commands, delays, _output = _host_wait_worker(monkeypatch, tmp_path, [timeout] * 4)
+    monkeypatch.setattr(worker._cancelled, "wait", lambda delay: delays.append(delay) or False)
+
+    result = worker._run_transfer_with_retries(lambda *_args: ["rsync"], tmp_path / "unused.log", "Upload")
+
+    assert result == 124
+    assert delays == [60, 180, 300]
+    assert len(seen) == 4
+    assert commands == []
+
+
+def test_does_not_wait_after_an_authentication_failure(monkeypatch, tmp_path: Path) -> None:
+    worker, seen, commands, delays, _output = _host_wait_worker(
+        monkeypatch, tmp_path, [CommandResult(255, "Permission denied (publickey).")]
+    )
+    monkeypatch.setattr(worker._cancelled, "wait", lambda delay: delays.append(delay) or False)
+
+    assert worker._run_transfer_with_retries(lambda *_args: ["rsync"], tmp_path / "unused.log", "Upload") == 124
+    assert delays == []
+    assert len(seen) == 1
+
+
+def test_stop_ends_the_host_wait(monkeypatch, tmp_path: Path) -> None:
+    timeout = CommandResult(124, "SSH test timed out after 30 seconds.")
+    worker, seen, commands, delays, _output = _host_wait_worker(monkeypatch, tmp_path, [timeout] * 4)
+
+    def wait(delay):
+        delays.append(delay)
+        worker._cancelled.set()
+        return True
+
+    monkeypatch.setattr(worker._cancelled, "wait", wait)
+
+    assert worker._run_transfer_with_retries(lambda *_args: ["rsync"], tmp_path / "unused.log", "Upload") == 130
+    assert delays == [60]
+    assert len(seen) == 1
+    assert commands == []

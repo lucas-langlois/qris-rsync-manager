@@ -212,6 +212,7 @@ Rules:
 - Receipt checksums come from rsync (`TRANSFER_RECORD_OPTIONS`: `--out-format=%i %C %n%L`, `--checksum-choice=md5`), parsed by `TransferCollector`. Never re-read transferred files to hash them (multi-TB uploads); hash locally only files rsync gave no checksum for. md5 is forced because two current rsyncs otherwise pick xxh128. QRIScloud runs rsync 3.4.1 (checked 27 Nov 2026).
 - File names may contain characters Windows forbids (Mac Finder `Icon\r` files). MSYS2 stores them as U+F000 + code on Windows; map QRIScloud names with `remote_name_as_windows` before comparing, and write every `--files-from` list with `write_rsync_file_list` (NUL-separated, `--from0`, real names). Split remote listings on `\n` only, never `str.splitlines`.
 - Do not retry authentication failures automatically.
+- When no host answers before a transfer starts (each archive batch, the loose pass), `_wait_for_host` waits `HOST_WAIT_SECONDS` (1, 3, 5 minutes) and checks again before giving up, because both QRIScloud hosts can time out briefly (8 Dec 2026: this abandoned 9 of 28 batches). It never waits after an authentication failure, and Stop ends the wait.
 - Selected-file uploads are exact and are never packaged.
 
 ## Error Handling
