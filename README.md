@@ -119,19 +119,19 @@ Install to the default location, `C:\msys64`, then run the same `pacman` command
 
 The instructions below assume you already have a QRIScloud/UQ account and that this account has been granted access to the Q collection.
 
-Have your UQ username and collection ID (for example `Q0101`) ready. If you have both staff and student identities, use the exact identity that was granted collection access.
+Have your QRIScloud username, collection ID (for example `Q0101`) and **QSAC** ready. The QSAC (QRIScloud Services Access Credential) is the password for QRIScloud: 6 words, from <https://services.qriscloud.org.au/credential>. It is not a university password.
 
 ### In the app (recommended)
 
 **First-time setup** opens by itself for a new user, and from the button beside the profile controls. It does every step in the app:
 
-1. **Details**: UQ username and collection ID.
+1. **Details**: QRIScloud username and collection ID.
 2. **Transfer tools**: shown only when rsync, SSH or ssh-keygen is missing.
 3. **SSH key**: uses `%USERPROFILE%\.ssh\qriscloud_ed25519` if it exists (never overwritten), otherwise creates it with a passphrase of at least 8 characters. Another existing key can be chosen instead.
-4. **Connect**: tests the key. If QRIScloud does not know it, ssh logs in once with the UQ password, typed into a **QRIScloud login** window, and appends the public key to `~/.ssh/authorized_keys`. The key is then tested again.
+4. **Connect**: tests the key. If QRIScloud does not know it, ssh logs in once with the QSAC, typed into a **QRIScloud login** window that says which password is meant, and appends the public key to `~/.ssh/authorized_keys`. The key is then tested again.
 5. **Save profile**: the profile is saved and the collection opens.
 
-The app never sees the UQ password: ssh shows the prompt through the askpass window and reads the answer itself. Only one password attempt is made per click, and a refused login is never retried on the second host, because repeated failures lock the account for ten minutes. If password login is refused, **Copy my public key** gives the line to send to UQ ITS or QRIScloud support.
+The app never sees the QSAC: ssh shows the prompt through the askpass window and reads the answer itself. Only one password attempt is made per click, and a refused login is never retried on the second host, because repeated failures lock the account for ten minutes. If password login is refused, **Copy my public key** gives the line to send to UQ ITS or QRIScloud support.
 
 ### By hand
 

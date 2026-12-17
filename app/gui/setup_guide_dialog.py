@@ -27,6 +27,7 @@ from PySide6.QtWidgets import (
 from app.core.first_setup import (
     LOCKOUT_ADVICE,
     MIN_PASSPHRASE_LENGTH,
+    QSAC_URL,
     ConnectResult,
     SetupTools,
     connect_key,
@@ -180,7 +181,7 @@ class SetupGuideDialog(QWizard):
         collection = self.collection_edit.text().strip().upper()
         errors: list[str] = []
         if not re.fullmatch(r"[A-Za-z0-9._-]+", username):
-            errors.append("Enter only your UQ username, without spaces or @ symbols.")
+            errors.append("Enter only your QRIScloud username, without spaces or @ symbols.")
         if not re.fullmatch(r"Q\d{4}", collection):
             errors.append("Collection ID must be Q followed by four digits, for example Q0101.")
         if errors:
@@ -222,14 +223,16 @@ class SetupGuideDialog(QWizard):
         layout.addWidget(
             _paragraph(
                 "<p>This setup connects the app to your QRIScloud collection. It does each step for you; "
-                "you only type your details, a passphrase, and your UQ password once.</p>"
-                "<p>Use the exact UQ identity that was granted access. If you have both staff and student "
-                "accounts, they are not interchangeable.</p>"
+                "you only type your details, a new passphrase, and your QRIScloud password once.</p>"
+                "<p><b>Have your QSAC ready.</b> The QSAC (QRIScloud Services Access Credential) is the "
+                "password for QRIScloud: <b>6 words</b>. It is not your university password. "
+                f'<a href="{QSAC_URL}">Get your QSAC at services.qriscloud.org.au/credential</a></p>'
+                "<p>Use the exact username that was granted access to the collection.</p>"
             )
         )
-        layout.addWidget(QLabel("UQ username (for example uqabcdef or s1234567)"))
+        layout.addWidget(QLabel("QRIScloud username (the one that goes with your QSAC)"))
         self.username_edit = QLineEdit()
-        self.username_edit.setPlaceholderText("Your UQ username")
+        self.username_edit.setPlaceholderText("Your QRIScloud username")
         page.registerField("username*", self.username_edit)
         layout.addWidget(self.username_edit)
         layout.addWidget(QLabel("Collection ID (for example Q0101)"))
@@ -294,7 +297,7 @@ class SetupGuideDialog(QWizard):
     def _key_page(self) -> QWizardPage:
         page = _StepPage(lambda: not self._busy and key_state(self.key_path) == "ready")
         page.setTitle("Your SSH key")
-        page.setSubTitle("The key proves who you are, so the app never needs to save your UQ password.")
+        page.setSubTitle("The key proves who you are, so the app never needs to save your QRIScloud password.")
         layout = QVBoxLayout(page)
         layout.addWidget(
             _paragraph(
@@ -311,8 +314,9 @@ class SetupGuideDialog(QWizard):
         box.setContentsMargins(0, 0, 0, 0)
         box.addWidget(
             _paragraph(
-                f"<p>Choose a <b>passphrase</b> of at least {MIN_PASSPHRASE_LENGTH} characters. It protects "
-                "the key if someone copies the file. It is separate from your UQ password, and the app asks "
+                f"<p><b>Invent a new passphrase</b> of at least {MIN_PASSPHRASE_LENGTH} characters. "
+                "<b>This is not your QSAC</b> and not your university password: it is a new one that only "
+                "protects the key if someone copies the file. The app asks "
                 "for it once each time you open it. <b>It cannot be recovered</b>, so keep it in your "
                 "password manager.</p>"
             )
@@ -425,12 +429,18 @@ class SetupGuideDialog(QWizard):
         layout = QVBoxLayout(page)
         layout.addWidget(
             _paragraph(
-                "<p>Click the button below. If QRIScloud does not know your key yet, a small window asks for "
-                "your <b>UQ password</b> so the app can log in once and add your <b>public</b> key to your "
-                "account. The password goes straight to the login and is never saved or logged. Your "
-                "private key never leaves this computer.</p>"
+                "<p><b>The password QRIScloud asks for is your QSAC</b> (QRIScloud Services Access "
+                "Credential): <b>6 words</b>. It is not your university password and not the key passphrase. "
+                f'<a href="{QSAC_URL}">Get your QSAC at services.qriscloud.org.au/credential</a></p>'
+                "<p>Have the QSAC ready, then click <b>Connect to QRIScloud</b>. If QRIScloud does not know "
+                "your key yet, a small window asks for the QSAC so the app can log in once and add your "
+                "<b>public</b> key to your account. You can paste it. It goes straight to the login and is "
+                "never saved or logged. Your private key never leaves this computer.</p>"
             )
         )
+        qsac_button = QPushButton("Open the QSAC page")
+        qsac_button.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(QSAC_URL)))
+        layout.addWidget(qsac_button)
         self.existing_passphrase_label = QLabel("Passphrase of this key (leave empty if it has none)")
         layout.addWidget(self.existing_passphrase_label)
         self.existing_passphrase_edit = QLineEdit()
@@ -565,7 +575,7 @@ class SetupGuideDialog(QWizard):
             f"<tr><td><b>Remote path</b></td><td>{_code(profile.remote_path)}</td></tr>"
             f"<tr><td><b>SSH key</b></td><td>{_code(profile.ssh_key_path)}</td></tr>"
             f"<tr><td><b>rsync</b></td><td>{_code(profile.rsync_path)}</td></tr>"
-            "</table><p>The profile does not store your UQ password or key passphrase.</p>" + ending
+            "</table><p>The profile does not store your QSAC or key passphrase.</p>" + ending
         )
 
     # --- Helpers -----------------------------------------------------------------------

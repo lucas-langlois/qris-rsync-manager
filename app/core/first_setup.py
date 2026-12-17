@@ -1,6 +1,6 @@
 """First-time setup steps the app runs itself: tool check, SSH key, key registration.
 
-The UQ password is never seen by the app. ssh asks for it through the
+The QRIScloud password (the QSAC) is never seen by the app. ssh asks for it through the
 interactive askpass window (``build_interactive_askpass_environment``) and the
 answer goes straight back to ssh. The key passphrase reaches ssh-keygen through
 the same askpass helper as every other connection, never on a command line.
@@ -34,6 +34,14 @@ SETUP_KEY_NAME = "qriscloud_ed25519"
 MIN_PASSPHRASE_LENGTH = 8
 REGISTERED_MARKER = "QRIS_KEY_REGISTERED"
 PASSWORD_WINDOW_TITLE = "QRIScloud login"
+# QRIScloud's password is the QSAC, not a university password. Users confused
+# it with the key passphrase in the first live run (18 Dec 2026).
+QSAC_URL = "https://services.qriscloud.org.au/credential"
+PASSWORD_WINDOW_HINT = (
+    "Type your QSAC (QRIScloud Services Access Credential): the 6 words from\n"
+    "services.qriscloud.org.au/credential\n"
+    "This is not your university password and not your key passphrase."
+)
 _USERNAME = re.compile(r"[A-Za-z0-9._-]+")
 _PUBLIC_KEY = re.compile(r"(ssh-|ecdsa-|sk-)[A-Za-z0-9@.-]+ [A-Za-z0-9+/=]+( [^\r\n]*)?")
 
@@ -158,10 +166,10 @@ def passphrase_opens_key(key_path: str | Path, passphrase: str, keygen_path: str
 
 
 def build_register_key_command(profile: Profile, ssh_path: str | None = None) -> list[str]:
-    """ssh command that logs in with the UQ password and adds the key from stdin."""
+    """ssh command that logs in with the QRIScloud password (QSAC) and adds the key from stdin."""
     clean = profile.normalized()
     if not _USERNAME.fullmatch(clean.username):
-        raise ValueError("Enter only your UQ username, without spaces or @ symbols.")
+        raise ValueError("Enter only your QRIScloud username, without spaces or @ symbols.")
     if clean.host not in QRISCLOUD_SSH_HOSTS:
         raise ValueError(f"Keys are only registered on QRIScloud hosts, not {clean.host}.")
     executable = ssh_path or detect_ssh()
@@ -198,7 +206,7 @@ def run_register_key(
     """Register *public_key* on one host. The password is typed into the askpass window."""
     try:
         command = build_register_key_command(profile, ssh_path=ssh_path)
-        env = build_interactive_askpass_environment(command[0], title=PASSWORD_WINDOW_TITLE)
+        env = build_interactive_askpass_environment(command[0], title=PASSWORD_WINDOW_TITLE, hint=PASSWORD_WINDOW_HINT)
         # Bytes with a Unix line ending: a text-mode pipe on Windows would add \r.
         return _run(command, env, input_bytes=public_key.encode("utf-8") + b"\n", timeout=timeout, cancel_event=cancel_event)
     except ValueError as exc:
@@ -377,7 +385,7 @@ def connect_key(
 
     registered = CommandResult(1, "")
     for host in fallback_hosts(profile):
-        report(f"Logging in to {host}. Type your UQ password in the window that opens...")
+        report(f"Logging in to {host}. Type your QSAC (6 words) in the window that opens...")
         registered = register(profile_with_host(profile, host), public_key, ssh_path=ssh_path, cancel_event=cancel_event)
         if cancelled():
             return ConnectResult(False, "Cancelled.")
@@ -393,7 +401,7 @@ def connect_key(
         return ConnectResult(
             False,
             "QRIScloud did not accept the login, so the key was not registered. Check the username and "
-            f"your UQ password. {LOCKOUT_ADVICE}\n\nssh said:\n{registered.output or '(nothing)'}",
+            f"your QSAC (the 6 words from {QSAC_URL}). {LOCKOUT_ADVICE}\n\nssh said:\n{registered.output or '(nothing)'}",
         )
     report("The key is registered.")
 

@@ -87,6 +87,22 @@ def test_no_page_tells_the_user_to_open_powershell(tmp_path) -> None:
     dialog.close()
 
 
+def test_pages_name_the_qsac_and_keep_it_apart_from_the_key_passphrase(tmp_path) -> None:
+    dialog = _dialog(tmp_path)
+    from PySide6.QtWidgets import QLabel
+
+    def text(page_id: int) -> str:
+        return " ".join(label.text() for label in dialog.page(page_id).findChildren(QLabel))
+
+    for page_id in (PAGE_DETAILS, PAGE_CONNECT):
+        assert "QSAC" in text(page_id)
+        assert "6 words" in text(page_id)
+        assert "https://services.qriscloud.org.au/credential" in text(page_id)
+    assert "not your QSAC" in text(PAGE_KEY)
+    assert "UQ password" not in " ".join(text(page_id) for page_id in dialog.pageIds())
+    dialog.close()
+
+
 def test_tools_page_is_skipped_when_msys2_is_installed(tmp_path) -> None:
     dialog = _dialog(tmp_path, installed=True)
 
