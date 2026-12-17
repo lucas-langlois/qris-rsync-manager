@@ -10,6 +10,7 @@ from .paths import MSYS2_SSH_PATH, app_data_dir, is_msys2_executable, windows_pa
 
 PASSPHRASE_ENV = "QRIS_RSYNC_MANAGER_PASSPHRASE"
 ASKPASS_TITLE_ENV = "QRIS_RSYNC_MANAGER_ASKPASS_TITLE"
+ASKPASS_HINT_ENV = "QRIS_RSYNC_MANAGER_ASKPASS_HINT"
 
 
 def askpass_dir() -> Path:
@@ -78,11 +79,15 @@ def ensure_interactive_askpass_helper() -> Path:
 
 
 def build_interactive_askpass_environment(
-    ssh_path: str | Path | None = None, title: str = "Bunya login"
+    ssh_path: str | Path | None = None, title: str = "Bunya login", hint: str = ""
 ) -> dict[str, str]:
-    """ssh environment that shows every login prompt (passphrase, password, MFA) in a window."""
+    """ssh environment that shows every login prompt (passphrase, password, MFA) in a window.
+
+    *hint* is shown above ssh's own prompt, to say which password is meant.
+    """
     env = os.environ.copy()
     env[ASKPASS_TITLE_ENV] = title
+    env[ASKPASS_HINT_ENV] = hint
     helper = ensure_interactive_askpass_helper()
     if is_msys2_executable(ssh_path):
         askpass = windows_path_to_msys(helper)

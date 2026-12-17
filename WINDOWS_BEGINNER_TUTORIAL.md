@@ -1,7 +1,7 @@
 # QRIS Rsync Manager
 ## A Windows setup and first-transfer guide
 
-For researchers who have already been invited to their UQ QRIScloud collection.
+For researchers who have already been invited to their QRIScloud collection.
 
 The app sets up the connection for you, step by step, and then you practise with one small text file. You do not need Python, PowerShell or programming experience.
 
@@ -37,9 +37,20 @@ On a computer where MSYS2 is already installed, such as the shared virtual machi
 
 Setup asks for four things. Have them ready:
 
-- your **UQ username** and **collection ID** (step 1);
-- a new **passphrase** for your key, which you choose (step 5);
-- your **UQ password**, once, in a small login window (step 6).
+- your **QRIScloud username** and **collection ID** (step 1);
+- a new **passphrase** for your key, which you invent (step 5);
+- your **QSAC**, once, in a small login window (step 6).
+
+### Your QRIScloud password is the QSAC
+
+The **QSAC** (QRIScloud Services Access Credential) is the password for QRIScloud. It is **6 words**. It is not your university password. Get it, or look it up, at [services.qriscloud.org.au/credential](https://services.qriscloud.org.au/credential) before you start.
+
+Do not confuse the two secrets in this guide:
+
+| Secret | What it is | Where you type it |
+| --- | --- | --- |
+| **QSAC** | 6 words given to you by QRIScloud. | Once, in the **QRIScloud login** window (step 6). |
+| **Key passphrase** | A new one you invent yourself, at least 8 characters. | When creating the key (step 5), then once each time you open the app. |
 
 Example names such as **Alex**, **uqabcdef**, and **Q0101** are illustrations. Replace them with your details.
 
@@ -47,14 +58,15 @@ Example names such as **Alex**, **uqabcdef**, and **Q0101** are illustrations. R
 
 ## 1. Confirm your account details
 
-You have already been invited through [QRIScloud services](https://services.qriscloud.org.au/services). This guide assumes that your UQ account has access to the collection. An SSH key lets you log in; it does not grant collection access.
+You have already been invited through [QRIScloud services](https://services.qriscloud.org.au/services). This guide assumes that your QRIScloud account has access to the collection. An SSH key lets you log in; it does not grant collection access.
 
 1. Have your invitation or collection information open.
-2. Write down the **UQ login name** that received access. Use the login name, not your email address. If you have staff and student identities, use the one that was granted access.
-3. Find the **collection ID**, a capital `Q` followed by four digits, such as `Q0101`. A collection is the shared storage area for your research data.
-4. If the invitation shows only a project name, ask the person who invited you for its Q number and the exact login identity they added. Ask whether you have permission to upload, as well as to read files.
+2. Write down the **QRIScloud username** that received access. Use the username, not your email address. It is the one that goes with your QSAC.
+3. Open [services.qriscloud.org.au/credential](https://services.qriscloud.org.au/credential) and have your **QSAC** (6 words) ready. Keep it in your password manager.
+4. Find the **collection ID**, a capital `Q` followed by four digits, such as `Q0101`. A collection is the shared storage area for your research data.
+5. If the invitation shows only a project name, ask the person who invited you for its Q number and the exact login identity they added. Ask whether you have permission to upload, as well as to read files.
 
-**Checkpoint:** you know your username, collection ID, and whether you can write to the collection. The official [UQ RDM collection guide](https://www.qriscloud.org.au/support/qriscloud-documentation/93-using-qrisdata-collections) explains why the account identity matters. This guide does not require you to create another portal account.
+**Checkpoint:** you know your username, your QSAC, your collection ID, and whether you can write to the collection. The official [UQ RDM collection guide](https://www.qriscloud.org.au/support/qriscloud-documentation/93-using-qrisdata-collections) explains why the account identity matters. This guide does not require you to create another portal account.
 
 ## 2. Open the app
 
@@ -80,10 +92,10 @@ If the setup window is not open, click **First-time setup** beside the **Profile
 
 | Setup page | What happens | PDF step |
 | --- | --- | --- |
-| Enter the details you were given | You type your UQ username and collection ID. | 1 |
+| Enter the details you were given | You type your QRIScloud username and collection ID. | 1 |
 | Install the transfer tools | Shown only if rsync or SSH is missing. | 3-4 |
 | Your SSH key | The app finds your key, or creates one with the passphrase you choose. | 5 |
-| Connect your key to QRIScloud | The app registers the key with your UQ password, then tests the login. | 6 |
+| Connect your key to QRIScloud | The app registers the key with your QSAC, then tests the login. | 6 |
 | Setup finished | You check the summary and click **Save profile**. | 7 |
 
 You can close the setup window at any time and open it again later. It never overwrites an existing key, and running it twice does not register the key twice.
@@ -152,7 +164,7 @@ You already have `qriscloud_ed25519` and its `.pub` file. The app uses them and 
 
 ### If you do not have a key yet
 
-1. Type a **passphrase** of at least 8 characters in **New passphrase**, and again in **Type it again**. A passphrase protects the private key if someone copies the file. It is separate from your UQ password.
+1. Invent a **new passphrase** of at least 8 characters. Type it in **New passphrase**, and again in **Type it again**. **This is not your QSAC** and not your university password. It only protects the private key if someone copies the file.
 2. Store the passphrase in your password manager. Nobody can recover it for you. The app asks for it once each time you open the app.
 3. Click **Create my key**.
 
@@ -172,12 +184,12 @@ Creating a key on your computer does not tell QRIScloud about it. This step adds
 
 1. If the page shows a **Passphrase of this key** box, type the passphrase of your existing key. Leave it empty only if that key has none. The box is not shown for a key you have just created.
 2. Click **Connect to QRIScloud**.
-3. If QRIScloud does not know your key yet, a small window titled **QRIScloud login** asks for your password. Type your **UQ account password** and click **OK**. The password goes straight to the login. The app does not save it or write it to the log.
+3. If QRIScloud does not know your key yet, a small window titled **QRIScloud login** asks for your password. Type or paste your **QSAC**, the 6 words from [services.qriscloud.org.au/credential](https://services.qriscloud.org.au/credential), and click **OK**. It is not your university password and not the key passphrase. The QSAC goes straight to the login. The app does not save it or write it to the log.
 4. Wait while the app registers the key and tests it. The box on the page lists each step.
 
 **Expected result:** a green message says your key works on QRIScloud, and **Next** becomes available. If your key was already registered, no password is asked and the page says so.
 
-The app asks for the password once per attempt. If the login is refused, check your username on the first page and your password, and wait ten minutes before trying again: QRIScloud locks an account for a while after repeated failed logins. Registration appends to your `authorized_keys` file on QRIScloud, keeps the keys already there, and adds your key only once. [OpenSSH documents that file](https://man.openbsd.org/sshd.8#AUTHORIZED_KEYS_FILE_FORMAT).
+The app asks for the password once per attempt. If the login is refused, check your username on the first page and your QSAC, and wait ten minutes before trying again: QRIScloud locks an account for a while after repeated failed logins. Registration appends to your `authorized_keys` file on QRIScloud, keeps the keys already there, and adds your key only once. [OpenSSH documents that file](https://man.openbsd.org/sshd.8#AUTHORIZED_KEYS_FILE_FORMAT).
 
 ### If the login keeps being refused
 
@@ -198,7 +210,7 @@ A **profile** saves connection settings so you do not have to retype them.
 | Field | What you should see |
 | --- | --- |
 | Profile name | Your collection ID, for example `Q0101`. You can rename it later with **Edit**. |
-| Username | Your actual UQ login name that has collection access. |
+| Username | Your QRIScloud username that has collection access. |
 | Host | `ssh1.qriscloud.org.au`. The app also tries ssh2 by itself. |
 | Remote path | `/data/` followed by your Q number; for example `/data/Q0101`. |
 | SSH key | Your private key file, without `.pub`. |
@@ -207,7 +219,7 @@ A **profile** saves connection settings so you do not have to retype them.
 2. If a value is wrong, click **Back** and correct it.
 3. Click **Save profile**.
 
-**Expected result:** the setup window closes, your profile is selected at the top of the app, and the **Remote** panel loads your collection. The app saves the settings, but does not save your UQ password or key passphrase.
+**Expected result:** the setup window closes, your profile is selected at the top of the app, and the **Remote** panel loads your collection. The app saves the settings, but does not save your QSAC or key passphrase.
 
 ### Adding another collection later
 
@@ -226,7 +238,7 @@ Setup has already tested the login and loaded your collection. Use this step to 
 **Window: QRIS Rsync Manager.**
 
 1. Select your profile and click **Test SSH**, at the right of the Profile box.
-2. If asked for your **SSH key passphrase**, enter the one you chose in step 5. This is not your UQ password. The app keeps it only for the current session, so it asks again the next time you open the app.
+2. If asked for your **SSH key passphrase**, enter the one you chose in step 5. This is not your QSAC. The app keeps it only for the current session, so it asks again the next time you open the app.
 3. Read the Log panel. Look for `QRIS_SSH_OK` and `SSH test succeeded using ...`. An exit code of **0** means success.
 4. In the **Remote** panel, check that **Path** is `/data/` plus your actual collection ID. Click **Load**.
 
@@ -438,7 +450,7 @@ Read the **first specific error** in the Log as well as the final exit code. A n
 | Package download or signature error | Check internet access and consult [MSYS2's updating page](https://www.msys2.org/docs/updating/). Ask IT if it persists; do not disable signature checks. |
 | "A key file exists" or "Check needed" on the key page | The app never overwrites a key. Use the existing pair if you know its passphrase, pick another key, or ask for help. |
 | "That is not the passphrase of this key" | The passphrase is checked on your computer before any login. Retype it. A forgotten passphrase cannot be recovered. |
-| "QRIScloud did not accept the login" | Check the UQ username on the first setup page and your UQ password. Wait ten minutes before trying again. If it persists, see step 6 for sending your public key to support. |
+| "QRIScloud did not accept the login" | Check the username on the first setup page and your QSAC (the 6 words from [services.qriscloud.org.au/credential](https://services.qriscloud.org.au/credential)), not your university password or key passphrase. Wait ten minutes before trying again. If it persists, see step 6 for sending your public key to support. |
 | "Could not reach QRIScloud" | Check the internet connection and any VPN your network needs, then click **Connect to QRIScloud** again. |
 | The password window did not appear | It can open behind other windows. Look for **QRIScloud login** on the taskbar. |
 
@@ -476,7 +488,7 @@ Read the **first specific error** in the Log as well as the final exit code. A n
 
 Choose the log from the failed operation. The Log panel also shows the saved log path. For UQ RDM collection issues, contact **UQ ITS** first; other SSH-service issues can go to [QRIScloud support](https://qriscloud.zendesk.com/hc/en-us/requests/new). Official [UQ RDM support guidance](https://www.qriscloud.org.au/support/qriscloud-documentation/93-using-qrisdata-collections) explains this route.
 
-Include your app version, username, Q number, operation, exact error, and relevant log. Review logs before sharing because paths and filenames can identify research material. Never include your private key, UQ password, or key passphrase.
+Include your app version, username, Q number, operation, exact error, and relevant log. Review logs before sharing because paths and filenames can identify research material. Never include your private key, QSAC, or key passphrase.
 
 For questions about the app itself, ask the person who manages the app for your team. The latest app and the latest copy of this guide are always in the shared folder.
 
@@ -500,6 +512,6 @@ Links in the PDF are clickable. Installation and account instructions were check
 - [Microsoft OpenSSH key management](https://learn.microsoft.com/en-us/windows-server/administration/openssh/openssh_keymanagement) for key-pair and passphrase guidance.
 - [OpenSSH authorized-key documentation](https://man.openbsd.org/sshd.8#AUTHORIZED_KEYS_FILE_FORMAT) for public-key registration on the server.
 
-App labels, profile fields, folder destinations, archive behavior, transfer receipts, file organising, and collection copies were checked against the repository's README and implementation. The setup steps were checked against **v1.4.0**. On 18 December 2026, QRIScloud's SSH hosts offered password login, which the app uses once to register the public key.
+App labels, profile fields, folder destinations, archive behavior, transfer receipts, file organising, and collection copies were checked against the repository's README and implementation. The setup steps were checked against **v1.4.0**. On 18 December 2026, QRIScloud's SSH hosts offered password login, which the app uses once to register the public key. A full registration with a QSAC was run with the app that day.
 
 The guide uses text path diagrams rather than simulated app screenshots. The editable source is `WINDOWS_BEGINNER_TUTORIAL.md` in the repository; the printable guide is built with `packaging/build_tutorial_pdf.py`.

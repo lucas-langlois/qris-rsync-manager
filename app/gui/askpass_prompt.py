@@ -13,7 +13,7 @@ import sys
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QApplication, QInputDialog, QLineEdit
 
-from app.core.askpass import ASKPASS_TITLE_ENV
+from app.core.askpass import ASKPASS_HINT_ENV, ASKPASS_TITLE_ENV
 
 SECRET_WORDS = ("passphrase", "password")
 
@@ -42,7 +42,8 @@ def main(arguments: list[str]) -> int:
     secret = any(word in prompt.lower() for word in SECRET_WORDS)
     dialog = QInputDialog()
     dialog.setWindowTitle(os.environ.get(ASKPASS_TITLE_ENV) or "Login")
-    dialog.setLabelText(prompt)
+    hint = os.environ.get(ASKPASS_HINT_ENV, "").strip()
+    dialog.setLabelText(f"{hint}\n\n{prompt}" if hint else prompt)
     dialog.setTextEchoMode(QLineEdit.Password if secret else QLineEdit.Normal)
     dialog.setWindowFlag(Qt.WindowStaysOnTopHint, True)
     dialog.resize(420, dialog.sizeHint().height())

@@ -147,13 +147,15 @@ def test_register_sends_the_public_key_as_one_unix_line(tmp_path, monkeypatch) -
         return CommandResult(0, REGISTERED_MARKER)
 
     monkeypatch.setattr(first_setup, "_run", fake_run)
-    monkeypatch.setattr(first_setup, "build_interactive_askpass_environment", lambda *_a, **k: {"title": k["title"]})
+    monkeypatch.setattr(first_setup, "build_interactive_askpass_environment", lambda *_a, **k: dict(k))
 
     result = first_setup.run_register_key(_profile(tmp_path), PUBLIC_KEY, ssh_path=SSH)
 
     assert result.returncode == 0
     assert seen["input"] == PUBLIC_KEY.encode() + b"\n"
-    assert seen["env"] == {"title": "QRIScloud login"}
+    assert seen["env"]["title"] == "QRIScloud login"
+    assert "QSAC" in seen["env"]["hint"] and "6 words" in seen["env"]["hint"]
+    assert "services.qriscloud.org.au/credential" in seen["env"]["hint"]
 
 
 @pytest.mark.skipif(not SH.is_file(), reason="needs MSYS2 sh")
