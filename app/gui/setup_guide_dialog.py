@@ -1,15 +1,21 @@
 from __future__ import annotations
 
+import html
 import re
+import threading
 from pathlib import Path
+from typing import Callable
 
-from PySide6.QtCore import Qt, QUrl
+from PySide6.QtCore import QObject, Qt, QThread, QUrl, Signal, Slot
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QApplication,
+    QCheckBox,
+    QFileDialog,
     QLabel,
     QLineEdit,
     QMessageBox,
+    QPlainTextEdit,
     QPushButton,
     QTextEdit,
     QVBoxLayout,
@@ -18,47 +24,37 @@ from PySide6.QtWidgets import (
     QWizardPage,
 )
 
-from app.core.paths import MSYS2_RSYNC_PATH, MSYS2_SSH_PATH, detect_rsync, is_executable_file
+from app.core.first_setup import (
+    LOCKOUT_ADVICE,
+    MIN_PASSPHRASE_LENGTH,
+    ConnectResult,
+    SetupTools,
+    connect_key,
+    create_key,
+    default_key_path,
+    detect_setup_tools,
+    key_state,
+    passphrase_problem,
+    public_key_path,
+    read_public_key,
+)
 from app.core.profiles import DEFAULT_HOST, Profile
+from app.gui.worker_thread import run_when_started
 
 
 QRIS_COLLECTION_GUIDE_URL = (
     "https://www.qriscloud.org.au/support/qriscloud-documentation/"
     "93-using-qrisdata-collections"
 )
-WINDOWS_SSH_KEY_GUIDE_URL = (
-    "https://learn.microsoft.com/en-us/windows-server/administration/openssh/"
-    "openssh_keymanagement"
-)
 QRIS_SUPPORT_URL = "https://qriscloud.zendesk.com/hc/en-us/requests/new"
 MSYS2_URL = "https://www.msys2.org/"
+MSYS2_FOLDER = r"C:\msys64"
 MSYS2_INSTALL_COMMANDS = "pacman -Syu\npacman -S --needed rsync openssh"
-MSYS2_CHECK_COMMANDS = (
-    '& "C:\\msys64\\usr\\bin\\rsync.exe" --version\n'
-    '& "C:\\msys64\\usr\\bin\\ssh.exe" -V'
-)
 
+PAGE_DETAILS, PAGE_TOOLS, PAGE_KEY, PAGE_CONNECT, PAGE_DONE = range(5)
 
-def key_path() -> Path:
-    return Path.home() / ".ssh" / "qriscloud_ed25519"
-
-
-def create_key_command() -> str:
-    return (
-        'New-Item -ItemType Directory -Force "$env:USERPROFILE\\.ssh"\n'
-        'ssh-keygen -t ed25519 -f "$env:USERPROFILE\\.ssh\\qriscloud_ed25519"'
-    )
-
-
-def register_key_command(username: str) -> str:
-    clean = username.strip()
-    if not re.fullmatch(r"[A-Za-z0-9._-]+", clean):
-        clean = "<your-UQ-username>"
-    return (
-        'Get-Content "$env:USERPROFILE\\.ssh\\qriscloud_ed25519.pub" | '
-        f'ssh {clean}@{DEFAULT_HOST} '
-        '"umask 077; mkdir -p ~/.ssh; cat >> ~/.ssh/authorized_keys"'
-    )
+_GOOD = "color:#16733a"
+_WARN = "color:#9a4d00"
 
 
 def _paragraph(text: str) -> QLabel:
@@ -69,29 +65,92 @@ def _paragraph(text: str) -> QLabel:
     return label
 
 
-class SetupGuideDialog(QWizard):
-    """Beginner walkthrough that produces a pre-filled QRIScloud profile."""
+def _code(text: object) -> str:
+    return f"<code>{html.escape(str(text))}</code>"
 
-    def __init__(self, parent=None, *, offer_profile_creation: bool = True) -> None:
+
+class _StepPage(QWizardPage):
+    """A page whose Next button waits until the step has been done."""
+
+    def __init__(self, is_complete: Callable[[], bool]) -> None:
+        super().__init__()
+        self._is_complete = is_complete
+
+    def isComplete(self) -> bool:
+        return self._is_complete()
+
+
+class SetupTaskWorker(QObject):
+    """Runs one setup step (create the key, connect it) off the GUI thread."""
+
+    progress = Signal(str)
+    finished = Signal(object)  # ConnectResult
+
+    def __init__(self, task: Callable[[Callable[[str], None], threading.Event], ConnectResult]) -> None:
+        super().__init__()
+        self._task = task
+        self._cancelled = threading.Event()
+
+    @Slot()
+    def run(self) -> None:
+        try:
+            result = self._task(self.progress.emit, self._cancelled)
+        except Exception as exc:  # A setup step must never take the app down.
+            result = ConnectResult(False, f"Unexpected problem: {exc}")
+        self.finished.emit(result)
+
+    def cancel(self) -> None:
+        self._cancelled.set()
+
+
+class SetupGuideDialog(QWizard):
+    """First-time setup: checks the tools, creates and registers the SSH key, builds a profile."""
+
+    def __init__(
+        self,
+        parent=None,
+        *,
+        offer_profile_creation: bool = True,
+        detect_tools: Callable[[], SetupTools] = detect_setup_tools,
+        key_path: str | Path | None = None,
+    ) -> None:
         super().__init__(parent)
         self.offer_profile_creation = offer_profile_creation
+        self._detect_tools = detect_tools
+        self.key_path = Path(key_path) if key_path else default_key_path()
+        self.key_created = False
+        self.connected = False
+        self._passphrase = ""
+        self._connected_as: tuple[str, str] | None = None
+        self._registered_as: tuple[str, str] | None = None
+        self._busy = False
+        self._thread: QThread | None = None
+        self._worker: SetupTaskWorker | None = None
+        self._on_task_done: Callable[[ConnectResult], None] | None = None
+
         self.setWindowTitle("First-time QRIScloud setup")
         self.setMinimumSize(720, 580)
         self.setWizardStyle(QWizard.ModernStyle)
         self.setOption(QWizard.NoBackButtonOnStartPage)
 
-        self.addPage(self._details_page())
-        self.addPage(self._rsync_page())
-        self.addPage(self._key_page())
-        self.addPage(self._register_page())
-        self.addPage(self._profile_page())
-        self.addPage(self._test_page())
-        self.setButtonText(QWizard.FinishButton, "Create profile" if offer_profile_creation else "Close")
+        self.setPage(PAGE_DETAILS, self._details_page())
+        self.setPage(PAGE_TOOLS, self._tools_page())
+        self.setPage(PAGE_KEY, self._key_page())
+        self.setPage(PAGE_CONNECT, self._connect_page())
+        self.setPage(PAGE_DONE, self._done_page())
+        self.setButtonText(QWizard.FinishButton, "Save profile" if offer_profile_creation else "Close")
         self.currentIdChanged.connect(self._page_changed)
+
+    # --- Results for the main window ---------------------------------------------------
 
     @property
     def create_profile_after_finish(self) -> bool:
         return self.offer_profile_creation
+
+    @property
+    def session_passphrase(self) -> str | None:
+        """The key passphrase, once a connection with it has succeeded. Memory only."""
+        return self._passphrase if self.connected else None
 
     def profile_template(self) -> Profile:
         collection = self.collection_edit.text().strip().upper() or "Q0101"
@@ -102,12 +161,20 @@ class SetupGuideDialog(QWizard):
             collection_id=collection,
             remote_path=f"/data/{collection}",
             ssh_port=22,
-            ssh_key_path=str(key_path()),
-            rsync_path=detect_rsync(),
+            ssh_key_path=str(self.key_path),
+            rsync_path=self._detect_tools().rsync,
         ).normalized()
 
+    # --- Navigation --------------------------------------------------------------------
+
+    def nextId(self) -> int:
+        # The tools page only appears when something is missing.
+        if self.currentId() == PAGE_DETAILS and self._detect_tools().ready:
+            return PAGE_KEY
+        return super().nextId()
+
     def validateCurrentPage(self) -> bool:
-        if self.currentId() != 0:
+        if self.currentId() != PAGE_DETAILS:
             return super().validateCurrentPage()
         username = self.username_edit.text().strip()
         collection = self.collection_edit.text().strip().upper()
@@ -119,18 +186,43 @@ class SetupGuideDialog(QWizard):
         if errors:
             QMessageBox.warning(self, "Check your details", "\n".join(f"• {error}" for error in errors))
             return False
+        self.username_edit.setText(username)
         self.collection_edit.setText(collection)
         return super().validateCurrentPage()
 
+    def _page_changed(self, page_id: int) -> None:
+        if page_id == PAGE_TOOLS:
+            self._refresh_tools_page()
+        elif page_id == PAGE_KEY:
+            self._refresh_key_page()
+        elif page_id == PAGE_CONNECT:
+            self._refresh_connect_page()
+        elif page_id == PAGE_DONE:
+            self._refresh_done_page()
+
+    def done(self, result: int) -> None:
+        worker, thread = self._worker, self._thread
+        if worker is not None:
+            worker.cancel()
+        if thread is not None:
+            thread.quit()
+            thread.wait(8000)
+        self.passphrase_edit.clear()
+        self.passphrase_again_edit.clear()
+        self.existing_passphrase_edit.clear()
+        super().done(result)
+
+    # --- Page 1: details ---------------------------------------------------------------
+
     def _details_page(self) -> QWizardPage:
         page = QWizardPage()
-        page.setTitle("1. Enter the details you were given")
-        page.setSubTitle("This guide assumes your account already has access to the collection.")
+        page.setTitle("Enter the details you were given")
+        page.setSubTitle("This setup assumes your account already has access to the collection.")
         layout = QVBoxLayout(page)
         layout.addWidget(
             _paragraph(
-                "<p><b>QRIScloud</b> stores the remote research data. This app uses <b>SSH</b>, an encrypted "
-                "connection, and <b>rsync</b>, the file-copying tool.</p>"
+                "<p>This setup connects the app to your QRIScloud collection. It does each step for you; "
+                "you only type your details, a passphrase, and your UQ password once.</p>"
                 "<p>Use the exact UQ identity that was granted access. If you have both staff and student "
                 "accounts, they are not interchangeable.</p>"
             )
@@ -154,143 +246,366 @@ class SetupGuideDialog(QWizard):
         layout.addStretch()
         return page
 
-    def _rsync_page(self) -> QWizardPage:
-        page = QWizardPage()
-        page.setTitle("2. Install rsync and SSH")
-        page.setSubTitle("Windows needs MSYS2 to provide the file-transfer programs used by this app.")
+    # --- Page 2: tools (skipped when they are installed) -------------------------------
+
+    def _tools_page(self) -> QWizardPage:
+        page = _StepPage(lambda: self._detect_tools().ready)
+        page.setTitle("Install the transfer tools")
+        page.setSubTitle("The app needs rsync and SSH from MSYS2. They were not found on this computer.")
         layout = QVBoxLayout(page)
-        rsync_found = is_executable_file(MSYS2_RSYNC_PATH)
-        ssh_found = is_executable_file(MSYS2_SSH_PATH)
-        if rsync_found and ssh_found:
-            status = (
-                "<p style='color:#16733a'><b>Ready:</b> rsync and SSH were found in "
-                "<code>C:\\msys64\\usr\\bin</code>. You can continue.</p>"
-            )
-        else:
-            missing = " and ".join(
-                name for name, found in (("rsync", rsync_found), ("SSH", ssh_found)) if not found
-            )
-            status = f"<p style='color:#9a4d00'><b>Setup needed:</b> {missing} was not found.</p>"
-        self.msys2_status_label = _paragraph(status)
-        layout.addWidget(self.msys2_status_label)
+        self.tools_status_label = _paragraph("")
+        layout.addWidget(self.tools_status_label)
         layout.addWidget(
             _paragraph(
                 "<ol><li>Download MSYS2 from its official website and install it in the default "
-                "<code>C:\\msys64</code> location. Ask local IT if you cannot install software.</li>"
-                "<li>Open <b>MSYS2 MSYS</b> from the Start menu—not UCRT64 or MINGW64.</li>"
-                "<li>Run the first command below. If told to close the window, close it, reopen "
-                "<b>MSYS2 MSYS</b>, and run the first command again.</li>"
-                "<li>Run the second command. Press <b>Y</b> when asked to install the packages.</li></ol>"
+                f"{_code(MSYS2_FOLDER)} location. On a shared or managed computer, ask IT to do this.</li>"
+                "<li>Open <b>MSYS2 MSYS</b> from the Start menu (not UCRT64 or MINGW64).</li>"
+                "<li>Paste the first command below and press Enter. If told to close the window, close it, "
+                "reopen <b>MSYS2 MSYS</b>, and run the first command again.</li>"
+                "<li>Run the second command. Press <b>Y</b> when asked to install the packages.</li>"
+                "<li>Come back here and click <b>Check again</b>.</li></ol>"
             )
         )
         website_button = QPushButton("Open the official MSYS2 website")
         website_button.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(MSYS2_URL)))
         layout.addWidget(website_button)
         layout.addWidget(self._command_box(MSYS2_INSTALL_COMMANDS, "Copy MSYS2 install commands"))
-        layout.addWidget(
-            _paragraph(
-                "<p>After installation, close MSYS2, open <b>PowerShell</b>, and run these checks. "
-                "Both should print version information.</p>"
-            )
-        )
-        layout.addWidget(self._command_box(MSYS2_CHECK_COMMANDS, "Copy rsync/SSH checks"))
+        check_button = QPushButton("Check again")
+        check_button.clicked.connect(self._refresh_tools_page)
+        layout.addWidget(check_button)
         layout.addStretch()
+        self._tools_page_widget = page
         return page
+
+    def _refresh_tools_page(self) -> None:
+        tools = self._detect_tools()
+        if tools.ready:
+            text = f"<p style='{_GOOD}'><b>Ready:</b> rsync and SSH were found. Click Next.</p>"
+        else:
+            text = (
+                f"<p style='{_WARN}'><b>Setup needed:</b> {html.escape(', '.join(tools.missing))} "
+                "not found.</p>"
+            )
+        self.tools_status_label.setText(text)
+        self._tools_page_widget.completeChanged.emit()
+
+    # --- Page 3: SSH key ---------------------------------------------------------------
 
     def _key_page(self) -> QWizardPage:
-        page = QWizardPage()
-        page.setTitle("3. Create your SSH key")
-        page.setSubTitle("The key proves who you are without saving your UQ password in this app.")
+        page = _StepPage(lambda: not self._busy and key_state(self.key_path) == "ready")
+        page.setTitle("Your SSH key")
+        page.setSubTitle("The key proves who you are, so the app never needs to save your UQ password.")
         layout = QVBoxLayout(page)
         layout.addWidget(
             _paragraph(
-                "<p>An SSH key is a pair of files. The command below uses <b>Ed25519</b>, which is simply "
-                "the name of the secure key type being created; you do not need to understand or configure it.</p><ul>"
-                "<li><b>Private key</b>: <code>qriscloud_ed25519</code>. This is a suggested filename meaning "
-                "&ldquo;the QRIScloud key&rdquo;; it is not an account name or a QRIScloud requirement. Treat the "
-                "file like a password and never share it.</li>"
-                "<li><b>Public key</b>: <code>qriscloud_ed25519.pub</code>. This is safe to register with QRIScloud.</li>"
-                "</ul><p>Open <b>PowerShell</b> from the Windows Start menu, paste the commands below, and press "
-                "Enter. Choose a memorable passphrase when asked. The cursor does not move while you type it; "
-                "that is normal. If asked to overwrite an existing key, answer <b>no</b> and ask local IT for "
-                "help using the key you already have.</p>"
+                "<p>An SSH key is a pair of files in your Windows user folder. The <b>private</b> file stays "
+                "on this computer and works like a password: never share it. The <b>public</b> file "
+                "(ending in <code>.pub</code>) is the part QRIScloud is given.</p>"
             )
         )
-        layout.addWidget(self._command_box(create_key_command(), "Copy key-creation commands"))
-        layout.addWidget(
+        self.key_status_label = _paragraph("")
+        layout.addWidget(self.key_status_label)
+
+        self.create_key_box = QWidget()
+        box = QVBoxLayout(self.create_key_box)
+        box.setContentsMargins(0, 0, 0, 0)
+        box.addWidget(
             _paragraph(
-                "<p>If <code>ssh-keygen</code> is not recognised, ask local IT to enable the Windows OpenSSH "
-                "Client in <b>Settings → System → Optional features</b>.</p>"
-                f'<p><a href="{WINDOWS_SSH_KEY_GUIDE_URL}">Open Microsoft\'s SSH-key guide</a></p>'
+                f"<p>Choose a <b>passphrase</b> of at least {MIN_PASSPHRASE_LENGTH} characters. It protects "
+                "the key if someone copies the file. It is separate from your UQ password, and the app asks "
+                "for it once each time you open it. <b>It cannot be recovered</b>, so keep it in your "
+                "password manager.</p>"
             )
         )
+        self.passphrase_edit = QLineEdit()
+        self.passphrase_edit.setEchoMode(QLineEdit.Password)
+        self.passphrase_edit.setPlaceholderText("New passphrase")
+        box.addWidget(self.passphrase_edit)
+        self.passphrase_again_edit = QLineEdit()
+        self.passphrase_again_edit.setEchoMode(QLineEdit.Password)
+        self.passphrase_again_edit.setPlaceholderText("Type it again")
+        box.addWidget(self.passphrase_again_edit)
+        self.create_key_button = QPushButton("Create my key")
+        self.create_key_button.clicked.connect(self._create_key)
+        box.addWidget(self.create_key_button)
+        layout.addWidget(self.create_key_box)
+
+        self.other_key_button = QPushButton("Use a key I already have…")
+        self.other_key_button.setToolTip("Pick the private key file (the one without .pub).")
+        self.other_key_button.clicked.connect(self._choose_other_key)
+        layout.addWidget(self.other_key_button)
         layout.addStretch()
+        self._key_page_widget = page
         return page
 
-    def _register_page(self) -> QWizardPage:
-        page = QWizardPage()
-        page.setTitle("4. Register the public key")
-        page.setSubTitle("The server must know your public key before the app can use the private key.")
+    def _refresh_key_page(self) -> None:
+        state = key_state(self.key_path)
+        path = _code(self.key_path)
+        if state == "ready":
+            found = "Your key was created" if self.key_created else "A key was found and will be used"
+            text = f"<p style='{_GOOD}'><b>Ready:</b> {found}: {path}. Click Next.</p>"
+        elif state == "none":
+            text = f"<p>You do not have a QRIScloud key yet. It will be created as {path}.</p>"
+        elif state == "private_only":
+            text = (
+                f"<p style='{_WARN}'><b>Check needed:</b> {path} exists, but its public file "
+                f"{_code(public_key_path(self.key_path).name)} is missing. Nothing was changed. "
+                "Ask the person helping with setup, or pick another key below.</p>"
+            )
+        else:
+            text = (
+                f"<p style='{_WARN}'><b>Check needed:</b> {_code(public_key_path(self.key_path))} exists "
+                "without its private file. Nothing was changed. Ask the person helping with setup, "
+                "or pick another key below.</p>"
+            )
+        self.key_status_label.setText(text)
+        self.create_key_box.setVisible(state == "none")
+        self.create_key_button.setEnabled(not self._busy)
+        self.other_key_button.setEnabled(not self._busy)
+        self._key_page_widget.completeChanged.emit()
+
+    def _create_key(self) -> None:
+        passphrase = self.passphrase_edit.text()
+        problem = passphrase_problem(passphrase, self.passphrase_again_edit.text())
+        if problem:
+            QMessageBox.warning(self, "Check the passphrase", problem)
+            return
+        key_path = self.key_path
+        keygen = self._detect_tools().keygen
+        comment = f"{self.username_edit.text().strip()} QRIS Rsync Manager"
+
+        def task(_report, _cancel) -> ConnectResult:
+            result = create_key(key_path, passphrase, keygen, comment)
+            return ConnectResult(result.returncode == 0, result.output)
+
+        def finished(result: ConnectResult) -> None:
+            if result.ok:
+                self.key_created = True
+                self._passphrase = passphrase
+                self.passphrase_edit.clear()
+                self.passphrase_again_edit.clear()
+            else:
+                QMessageBox.warning(
+                    self, "The key was not created", result.message or "ssh-keygen reported a problem."
+                )
+
+        self._start_task(task, finished)
+
+    def _choose_other_key(self) -> None:
+        chosen, _filter = QFileDialog.getOpenFileName(
+            self, "Select your private key (not the .pub file)", str(self.key_path.parent)
+        )
+        if chosen:
+            self.use_key(chosen)
+
+    def use_key(self, chosen: str | Path) -> None:
+        path = Path(chosen)
+        if path.suffix.lower() == ".pub":
+            path = path.with_suffix("")
+        if path.suffix.lower() == ".ppk":
+            QMessageBox.warning(
+                self,
+                "PuTTY key",
+                "A PuTTY .ppk file is not the key format this app uses. Pick an OpenSSH key, or create a new one.",
+            )
+            return
+        self.key_path = path
+        self.key_created = False
+        self.connected = False
+        self._passphrase = ""
+        self._registered_as = None
+        self._refresh_key_page()
+
+    # --- Page 4: connect the key to QRIScloud ------------------------------------------
+
+    def _connect_page(self) -> QWizardPage:
+        page = _StepPage(lambda: not self._busy and (self.connected or self.skip_connect_check.isChecked()))
+        page.setTitle("Connect your key to QRIScloud")
+        page.setSubTitle("QRIScloud must be given your public key once. The app does this for you.")
         layout = QVBoxLayout(page)
         layout.addWidget(
             _paragraph(
-                "<p>Paste the command below into PowerShell. On the first connection, type <b>yes</b> if the "
-                "host shown is <code>ssh1.qriscloud.org.au</code>, then enter your normal UQ account password. "
-                "The command adds only your public key to your remote account.</p>"
-                "<p><b>Your password and private key are not copied by this command.</b></p>"
+                "<p>Click the button below. If QRIScloud does not know your key yet, a small window asks for "
+                "your <b>UQ password</b> so the app can log in once and add your <b>public</b> key to your "
+                "account. The password goes straight to the login and is never saved or logged. Your "
+                "private key never leaves this computer.</p>"
             )
         )
-        self.register_command_edit = QTextEdit()
-        self.register_command_edit.setReadOnly(True)
-        self.register_command_edit.setAcceptRichText(False)
-        self.register_command_edit.setMaximumHeight(92)
-        layout.addWidget(self.register_command_edit)
-        self.username_edit.textChanged.connect(self._update_register_command)
-        self._update_register_command()
-        copy_button = QPushButton("Copy registration command")
-        copy_button.clicked.connect(lambda: self._copy_text(self.register_command_edit.toPlainText()))
-        layout.addWidget(copy_button)
-        layout.addWidget(
+        self.existing_passphrase_label = QLabel("Passphrase of this key (leave empty if it has none)")
+        layout.addWidget(self.existing_passphrase_label)
+        self.existing_passphrase_edit = QLineEdit()
+        self.existing_passphrase_edit.setEchoMode(QLineEdit.Password)
+        layout.addWidget(self.existing_passphrase_edit)
+        self.connect_button = QPushButton("Connect to QRIScloud")
+        self.connect_button.clicked.connect(self._connect)
+        layout.addWidget(self.connect_button)
+        self.connect_log = QPlainTextEdit()
+        self.connect_log.setReadOnly(True)
+        self.connect_log.setMaximumHeight(120)
+        layout.addWidget(self.connect_log)
+        self.connect_result_label = _paragraph("")
+        self.connect_result_label.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        layout.addWidget(self.connect_result_label)
+
+        self.connect_help = QWidget()
+        help_layout = QVBoxLayout(self.connect_help)
+        help_layout.setContentsMargins(0, 0, 0, 0)
+        help_layout.addWidget(
             _paragraph(
-                "<p>If the command is rejected, do not keep retrying. Wait ten minutes after repeated failed "
-                "logins, then ask UQ ITS (for a UQ RDM collection) or QRIScloud support for help registering "
-                "the <code>.pub</code> key. Never send the private file.</p>"
+                f"<p>If the login keeps being refused, do not keep retrying. {LOCKOUT_ADVICE} You can ask "
+                "UQ ITS (for a UQ RDM collection) or QRIScloud support to register your public key instead. "
+                "Send them only the public key; never the private file.</p>"
             )
         )
+        copy_button = QPushButton("Copy my public key")
+        copy_button.clicked.connect(self._copy_public_key)
+        help_layout.addWidget(copy_button)
         support_button = QPushButton("Open QRIScloud support")
         support_button.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(QRIS_SUPPORT_URL)))
-        layout.addWidget(support_button)
+        help_layout.addWidget(support_button)
+        self.skip_connect_check = QCheckBox("Skip for now: save the profile and connect later with Test SSH")
+        self.skip_connect_check.toggled.connect(lambda _checked: page.completeChanged.emit())
+        help_layout.addWidget(self.skip_connect_check)
+        self.connect_help.setVisible(False)
+        layout.addWidget(self.connect_help)
         layout.addStretch()
+        self._connect_page_widget = page
         return page
 
-    def _profile_page(self) -> QWizardPage:
+    def _connection_identity(self) -> tuple[str, str]:
+        return (self.username_edit.text().strip(), str(self.key_path))
+
+    def _refresh_connect_page(self) -> None:
+        if self._connected_as != self._connection_identity():
+            self.connected = False
+        needs_passphrase = not self.key_created and not self.connected
+        self.existing_passphrase_label.setVisible(needs_passphrase)
+        self.existing_passphrase_edit.setVisible(needs_passphrase)
+        self.connect_button.setEnabled(not self._busy and not self.connected)
+        if self._busy:
+            self.connect_button.setText("Connecting…")
+        else:
+            self.connect_button.setText("Connected" if self.connected else "Connect to QRIScloud")
+        self._connect_page_widget.completeChanged.emit()
+
+    def _connect(self) -> None:
+        profile = self.profile_template()
+        passphrase = self._passphrase if self.key_created else self.existing_passphrase_edit.text()
+        ssh_path = self._detect_tools().ssh
+        identity = self._connection_identity()
+        # A key QRIScloud may already know is tested first, so the password is
+        # only asked for when it is needed (and not again after registering).
+        try_key_first = not self.key_created or self._registered_as == identity
+        self.connect_log.clear()
+        self.connect_result_label.setText("")
+
+        def task(report, cancel) -> ConnectResult:
+            return connect_key(
+                profile, passphrase, ssh_path, try_key_first=try_key_first, report=report, cancel_event=cancel
+            )
+
+        def finished(result: ConnectResult) -> None:
+            colour = _GOOD if result.ok else _WARN
+            shown = html.escape(result.message).replace("\n", "<br>")
+            self.connect_result_label.setText(f"<p style='{colour}'><b>{shown}</b></p>")
+            if result.registered:
+                self._registered_as = identity
+            if result.ok:
+                self.connected = True
+                self._connected_as = identity
+                self._passphrase = passphrase
+                self.existing_passphrase_edit.clear()
+            else:
+                self.connect_help.setVisible(True)
+
+        self._start_task(task, finished)
+
+    def _copy_public_key(self) -> None:
+        try:
+            self._copy_text(read_public_key(self.key_path))
+        except ValueError as exc:
+            QMessageBox.warning(self, "Public key", str(exc))
+            return
+        QMessageBox.information(self, "Public key", "Your public key was copied. Paste it into your message.")
+
+    # --- Page 5: done ------------------------------------------------------------------
+
+    def _done_page(self) -> QWizardPage:
         page = QWizardPage()
-        page.setTitle("5. Check the profile")
-        page.setSubTitle("The app will pre-fill these values when this guide finishes.")
+        page.setTitle("Setup finished")
+        page.setSubTitle("Check the profile the app will use.")
         layout = QVBoxLayout(page)
         self.profile_summary_label = _paragraph("")
         layout.addWidget(self.profile_summary_label)
         layout.addStretch()
         return page
 
-    def _test_page(self) -> QWizardPage:
-        page = QWizardPage()
-        page.setTitle("6. Test before transferring files")
-        page.setSubTitle("A successful test confirms the username, key, host, and network connection.")
-        layout = QVBoxLayout(page)
-        layout.addWidget(
-            _paragraph(
-                "<ol><li>Review and save the profile form.</li><li>Select it and click <b>Test SSH</b>.</li>"
-                "<li>Enter the SSH-key passphrase you created. It stays in memory only for this app session.</li>"
-                "<li>On the first connection, the app securely records the QRIScloud server identity for "
-                "your Windows account. Future connections reject an unexpected identity change.</li>"
-                "<li>After the test succeeds, click <b>Load</b> in the Remote panel.</li>"
-                "<li>Confirm the path is your collection and use <b>Compare upload</b> or "
-                "<b>Compare download</b> before the first transfer.</li></ol>"
+    def _refresh_done_page(self) -> None:
+        profile = self.profile_template()
+        if self.connected:
+            status = f"<p style='{_GOOD}'><b>Connected:</b> the test login to QRIScloud succeeded.</p>"
+        else:
+            status = (
+                f"<p style='{_WARN}'><b>Not connected yet:</b> after saving, select the profile and click "
+                "<b>Test SSH</b> once your key has been registered.</p>"
             )
+        if self.offer_profile_creation:
+            ending = (
+                "<p>Click <b>Save profile</b>. The app then opens your collection in the QRIScloud pane. "
+                "Use a <b>Compare</b> button before your first transfer.</p>"
+            )
+        else:
+            ending = "<p>Close this window and enter the same values in the profile form.</p>"
+        self.profile_summary_label.setText(
+            status
+            + "<table cellspacing='8'>"
+            f"<tr><td><b>Profile name</b></td><td>{_code(profile.name)}</td></tr>"
+            f"<tr><td><b>Username</b></td><td>{_code(profile.username)}</td></tr>"
+            f"<tr><td><b>Host</b></td><td>{_code(profile.host)}; the app also tries ssh2.</td></tr>"
+            f"<tr><td><b>Remote path</b></td><td>{_code(profile.remote_path)}</td></tr>"
+            f"<tr><td><b>SSH key</b></td><td>{_code(profile.ssh_key_path)}</td></tr>"
+            f"<tr><td><b>rsync</b></td><td>{_code(profile.rsync_path)}</td></tr>"
+            "</table><p>The profile does not store your UQ password or key passphrase.</p>" + ending
         )
-        layout.addStretch()
-        return page
+
+    # --- Helpers -----------------------------------------------------------------------
+
+    def _start_task(self, task, on_done: Callable[[ConnectResult], None]) -> None:
+        if self._thread is not None:
+            return
+        worker = SetupTaskWorker(task)
+        thread = QThread(self)
+        worker.moveToThread(thread)
+        worker.progress.connect(self._task_progress)
+        worker.finished.connect(self._task_finished)
+        worker.finished.connect(thread.quit)
+        thread.finished.connect(self._thread_finished)
+        run_when_started(thread, worker)
+        self._worker, self._thread, self._on_task_done = worker, thread, on_done
+        self._set_busy(True)
+        thread.start()
+
+    @Slot(str)
+    def _task_progress(self, line: str) -> None:
+        self.connect_log.appendPlainText(line)
+
+    @Slot(object)
+    def _task_finished(self, result: ConnectResult) -> None:
+        on_done, self._on_task_done = self._on_task_done, None
+        if on_done is not None:
+            on_done(result)
+
+    @Slot()
+    def _thread_finished(self) -> None:
+        thread, self._thread, self._worker = self._thread, None, None
+        if thread is not None:
+            thread.deleteLater()
+        self._set_busy(False)
+
+    def _set_busy(self, busy: bool) -> None:
+        self._busy = busy
+        self._refresh_key_page()
+        self._refresh_connect_page()
 
     def _command_box(self, command: str, button_text: str) -> QWidget:
         container = QWidget()
@@ -306,27 +621,6 @@ class SetupGuideDialog(QWizard):
         button.clicked.connect(lambda: self._copy_text(command))
         layout.addWidget(button)
         return container
-
-    def _update_register_command(self) -> None:
-        if hasattr(self, "register_command_edit"):
-            self.register_command_edit.setPlainText(register_key_command(self.username_edit.text()))
-
-    def _page_changed(self, page_id: int) -> None:
-        if page_id != 4 or not hasattr(self, "profile_summary_label"):
-            return
-        profile = self.profile_template()
-        self.profile_summary_label.setText(
-            "<table cellspacing='8'>"
-            f"<tr><td><b>Profile name</b></td><td><code>{profile.name}</code></td></tr>"
-            f"<tr><td><b>Username</b></td><td><code>{profile.username}</code></td></tr>"
-            f"<tr><td><b>Host</b></td><td><code>{profile.host}</code>; the app also tries ssh2.</td></tr>"
-            f"<tr><td><b>Remote path</b></td><td><code>{profile.remote_path}</code></td></tr>"
-            f"<tr><td><b>SSH port</b></td><td><code>{profile.ssh_port}</code></td></tr>"
-            f"<tr><td><b>SSH key path</b></td><td><code>{profile.ssh_key_path}</code> "
-            "(the private file without <code>.pub</code>).</td></tr>"
-            f"<tr><td><b>rsync executable</b></td><td><code>{profile.rsync_path}</code></td></tr>"
-            "</table><p>The profile does not store your UQ password or SSH-key passphrase.</p>"
-        )
 
     def _copy_text(self, text: str) -> None:
         clipboard = QApplication.clipboard()

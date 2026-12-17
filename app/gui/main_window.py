@@ -2179,10 +2179,38 @@ class MainWindow(QMainWindow):
                 self.profiles = candidate
                 self._load_profile_combo(profile.name)
 
+    def needs_first_time_setup(self) -> bool:
+        """True while the only profile is the untouched placeholder of a new user."""
+        return len(self.profiles) == 1 and not self.profiles[0].username and not self.profiles[0].ssh_key_path
+
     def _open_setup_guide(self) -> None:
         dialog = SetupGuideDialog(self)
         if dialog.exec() == SetupGuideDialog.Accepted and dialog.create_profile_after_finish:
-            self._create_profile(dialog.profile_template())
+            self._save_setup_profile(dialog.profile_template(), dialog.session_passphrase)
+
+    def _save_setup_profile(self, profile: Profile, passphrase: str | None) -> None:
+        """Save the profile built by first-time setup and open its collection."""
+        if self.needs_first_time_setup():
+            candidate = [profile]
+        else:
+            existing = next((item for item in self.profiles if item.name == profile.name), None)
+            if existing is not None and existing.normalized() != profile:
+                answer = QMessageBox.question(
+                    self,
+                    "Replace profile",
+                    f"A profile named '{profile.name}' already exists. Replace it with the new settings?",
+                )
+                if answer != QMessageBox.Yes:
+                    return
+            candidate = upsert_profile(self.profiles, profile)
+        if not self._persist_profiles(candidate):
+            return
+        self.profiles = candidate
+        self._load_profile_combo(profile.name)
+        if passphrase is not None:
+            # Setup has just connected with this key, so do not ask for the passphrase again.
+            self._session_passphrases[passphrase_cache_key(profile.ssh_key_path)] = passphrase
+            self._refresh_remote_table(force=True)
 
     def _edit_profile(self) -> None:
         profile = self.current_profile()
@@ -4453,4 +4481,7 @@ def show() -> int:
     app = QApplication([])
     window = MainWindow()
     window.show()
+    if window.needs_first_time_setup():
+        # A new user: start the guided setup straight away.
+        QTimer.singleShot(0, window._open_setup_guide)
     return app.exec()
