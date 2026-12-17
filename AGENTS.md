@@ -126,6 +126,8 @@ First-time setup (`app/core/first_setup.py`, `app/gui/setup_guide_dialog.py`) do
 - `create_key` never overwrites: it refuses when the key or its `.pub` exists. The passphrase reaches ssh-keygen through the askpass helper, never `-N` on the command line (checked with OpenSSH 10.3 on 18 Dec 2026).
 - `run_register_key` adds the public key to `~/.ssh/authorized_keys` over a password login. The UQ password is typed into the interactive askpass window, so the app never holds it. Keep `NumberOfPasswordPrompts=1` and never try the second host after a refused login (`_connection_failed`): repeated failures lock the account for ten minutes. QRIScloud offered `publickey,gssapi-keyex,gssapi-with-mic,password` on 18 Dec 2026.
 - `connect_key` checks an existing key's passphrase locally (`passphrase_opens_key`) before any login.
+- Setup commands run inside a Windows job (`_ProcessGroup`), so closing the wizard also closes ssh's password window. Ending ssh alone left that window open and froze the wizard, because `taskkill /T` cannot follow MSYS2's child processes (checked live on 18 Dec 2026).
+- The other host is tried only after a known network error (`_NETWORK_ERRORS`). Anything unclear counts as a login attempt.
 - Setup opens by itself only from `show()`, while the single profile is the untouched placeholder (`needs_first_time_setup`). Do not open it from `MainWindow.__init__`: tests build the window.
 - Wizard tests must inject `detect_tools` and `key_path`, so they never depend on this computer's MSYS2 or touch the real `~/.ssh`.
 

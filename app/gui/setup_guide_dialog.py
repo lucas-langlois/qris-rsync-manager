@@ -84,7 +84,7 @@ class SetupTaskWorker(QObject):
     """Runs one setup step (create the key, connect it) off the GUI thread."""
 
     progress = Signal(str)
-    finished = Signal(bool, str)
+    finished = Signal(object)  # ConnectResult
 
     def __init__(self, task: Callable[[Callable[[str], None], threading.Event], ConnectResult]) -> None:
         super().__init__()
@@ -97,7 +97,7 @@ class SetupTaskWorker(QObject):
             result = self._task(self.progress.emit, self._cancelled)
         except Exception as exc:  # A setup step must never take the app down.
             result = ConnectResult(False, f"Unexpected problem: {exc}")
-        self.finished.emit(result.ok, result.message)
+        self.finished.emit(result)
 
     def cancel(self) -> None:
         self._cancelled.set()
@@ -122,10 +122,11 @@ class SetupGuideDialog(QWizard):
         self.connected = False
         self._passphrase = ""
         self._connected_as: tuple[str, str] | None = None
+        self._registered_as: tuple[str, str] | None = None
         self._busy = False
         self._thread: QThread | None = None
         self._worker: SetupTaskWorker | None = None
-        self._on_task_done: Callable[[bool, str], None] | None = None
+        self._on_task_done: Callable[[ConnectResult], None] | None = None
 
         self.setWindowTitle("First-time QRIScloud setup")
         self.setMinimumSize(720, 580)
@@ -377,14 +378,16 @@ class SetupGuideDialog(QWizard):
             result = create_key(key_path, passphrase, keygen, comment)
             return ConnectResult(result.returncode == 0, result.output)
 
-        def finished(ok: bool, message: str) -> None:
-            if ok:
+        def finished(result: ConnectResult) -> None:
+            if result.ok:
                 self.key_created = True
                 self._passphrase = passphrase
                 self.passphrase_edit.clear()
                 self.passphrase_again_edit.clear()
             else:
-                QMessageBox.warning(self, "The key was not created", message or "ssh-keygen reported a problem.")
+                QMessageBox.warning(
+                    self, "The key was not created", result.message or "ssh-keygen reported a problem."
+                )
 
         self._start_task(task, finished)
 
@@ -410,6 +413,7 @@ class SetupGuideDialog(QWizard):
         self.key_created = False
         self.connected = False
         self._passphrase = ""
+        self._registered_as = None
         self._refresh_key_page()
 
     # --- Page 4: connect the key to QRIScloud ------------------------------------------
@@ -488,8 +492,10 @@ class SetupGuideDialog(QWizard):
         profile = self.profile_template()
         passphrase = self._passphrase if self.key_created else self.existing_passphrase_edit.text()
         ssh_path = self._detect_tools().ssh
-        try_key_first = not self.key_created
         identity = self._connection_identity()
+        # A key QRIScloud may already know is tested first, so the password is
+        # only asked for when it is needed (and not again after registering).
+        try_key_first = not self.key_created or self._registered_as == identity
         self.connect_log.clear()
         self.connect_result_label.setText("")
 
@@ -498,11 +504,13 @@ class SetupGuideDialog(QWizard):
                 profile, passphrase, ssh_path, try_key_first=try_key_first, report=report, cancel_event=cancel
             )
 
-        def finished(ok: bool, message: str) -> None:
-            colour = _GOOD if ok else _WARN
-            shown = html.escape(message).replace("\n", "<br>")
+        def finished(result: ConnectResult) -> None:
+            colour = _GOOD if result.ok else _WARN
+            shown = html.escape(result.message).replace("\n", "<br>")
             self.connect_result_label.setText(f"<p style='{colour}'><b>{shown}</b></p>")
-            if ok:
+            if result.registered:
+                self._registered_as = identity
+            if result.ok:
                 self.connected = True
                 self._connected_as = identity
                 self._passphrase = passphrase
@@ -562,7 +570,7 @@ class SetupGuideDialog(QWizard):
 
     # --- Helpers -----------------------------------------------------------------------
 
-    def _start_task(self, task, on_done: Callable[[bool, str], None]) -> None:
+    def _start_task(self, task, on_done: Callable[[ConnectResult], None]) -> None:
         if self._thread is not None:
             return
         worker = SetupTaskWorker(task)
@@ -581,11 +589,11 @@ class SetupGuideDialog(QWizard):
     def _task_progress(self, line: str) -> None:
         self.connect_log.appendPlainText(line)
 
-    @Slot(bool, str)
-    def _task_finished(self, ok: bool, message: str) -> None:
+    @Slot(object)
+    def _task_finished(self, result: ConnectResult) -> None:
         on_done, self._on_task_done = self._on_task_done, None
         if on_done is not None:
-            on_done(ok, message)
+            on_done(result)
 
     @Slot()
     def _thread_finished(self) -> None:

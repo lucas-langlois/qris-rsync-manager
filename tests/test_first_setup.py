@@ -307,3 +307,52 @@ def test_missing_public_key_is_reported(tmp_path) -> None:
 
     assert not result.ok
     assert fakes.calls == []
+
+
+def test_only_known_network_errors_allow_the_second_host(tmp_path) -> None:
+    _key_files(tmp_path)
+    unclear = CommandResult(255, "kex_exchange_identification: read: Connection reset by peer")
+    fakes = _Fakes([], [unclear])
+
+    assert not fakes.run(tmp_path, try_key_first=False).ok
+    assert fakes.calls == ["register ssh1.qriscloud.org.au"]
+
+
+def test_unanswered_password_window_is_not_retried_on_the_second_host(tmp_path) -> None:
+    _key_files(tmp_path)
+    fakes = _Fakes([], [CommandResult(124, "No answer after 300 seconds.")])
+
+    result = fakes.run(tmp_path, try_key_first=False)
+
+    assert "not answered in time" in result.message
+    assert fakes.calls == ["register ssh1.qriscloud.org.au"]
+
+
+def test_result_says_when_the_key_was_registered_but_the_test_failed(tmp_path) -> None:
+    _key_files(tmp_path)
+    fakes = _Fakes([DENIED], [REGISTERED])
+
+    result = fakes.run(tmp_path, try_key_first=False)
+
+    assert not result.ok
+    assert result.registered
+
+
+def test_cancel_stops_the_command_and_the_windows_it_opened(tmp_path) -> None:
+    """ssh's password window is a separate process that keeps ssh's output
+    pipe. Ending ssh alone left it open and froze the wizard on close."""
+    import os
+    import sys
+    import threading
+    import time
+
+    grandchild = "import time; time.sleep(60)"
+    child = f"import subprocess, sys, time; subprocess.Popen([sys.executable, '-c', {grandchild!r}]); time.sleep(60)"
+    cancel = threading.Event()
+    threading.Timer(1.0, cancel.set).start()
+    started = time.monotonic()
+
+    result = first_setup._run([sys.executable, "-c", child], dict(os.environ), timeout=60, cancel_event=cancel)
+
+    assert result.returncode == 130
+    assert time.monotonic() - started < 3.5

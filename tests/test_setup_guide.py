@@ -236,6 +236,27 @@ def test_failed_connection_keeps_next_locked_and_offers_help(tmp_path, monkeypat
     dialog.close()
 
 
+def test_retry_after_registering_tests_the_key_before_asking_for_the_password_again(tmp_path, monkeypatch) -> None:
+    dialog = _dialog(tmp_path, key=True)
+    dialog.key_created = True  # a key made in this wizard is normally registered straight away
+    dialog.next()
+    dialog.next()
+    tried: list[bool] = []
+
+    def fake_connect(*_args, try_key_first, **_kwargs):
+        tried.append(try_key_first)
+        return ConnectResult(False, "The key was registered, but the test login with it failed.", registered=True)
+
+    monkeypatch.setattr(setup_guide_dialog, "connect_key", fake_connect)
+    dialog._connect()
+    _wait_for_task(dialog)
+    dialog._connect()
+    _wait_for_task(dialog)
+
+    assert tried == [False, True]
+    dialog.close()
+
+
 def test_closing_the_wizard_stops_a_running_step(tmp_path, monkeypatch) -> None:
     dialog = _dialog(tmp_path, key=True)
     dialog.next()

@@ -8,12 +8,14 @@ the same askpass helper as every other connection, never on a command line.
 
 from __future__ import annotations
 
+import ctypes
 import re
 import shlex
 import subprocess
 import sys
 import threading
 import time
+from ctypes import wintypes
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
@@ -222,22 +224,68 @@ def _run(
         creationflags=creationflags,
         env=env,
     )
+    group = _ProcessGroup(process)
     deadline = time.monotonic() + timeout
     pending = input_bytes
-    while True:
-        cancelled = cancel_event is not None and cancel_event.is_set()
-        if cancelled or time.monotonic() >= deadline:
-            _stop_process(process)
-            raw, _ = process.communicate()
-            text = _clean_output(raw)
-            if cancelled:
-                return CommandResult(130, text or "Cancelled.")
-            return CommandResult(124, f"No answer after {timeout} seconds.\n{text}".strip())
+    try:
+        while True:
+            cancelled = cancel_event is not None and cancel_event.is_set()
+            if cancelled or time.monotonic() >= deadline:
+                group.stop()
+                try:
+                    raw, _ = process.communicate(timeout=3)
+                except subprocess.TimeoutExpired:
+                    raw = b""
+                text = _clean_output(raw)
+                if cancelled:
+                    return CommandResult(130, text or "Cancelled.")
+                return CommandResult(124, f"No answer after {timeout} seconds.\n{text}".strip())
+            try:
+                raw, _ = process.communicate(pending, timeout=0.2)
+                return CommandResult(process.returncode, _clean_output(raw))
+            except subprocess.TimeoutExpired:
+                pending = None
+    finally:
+        group.close()
+
+
+class _ProcessGroup:
+    """A Windows job holding ssh and everything it starts, so they stop together.
+
+    Ending ssh alone leaves its password window open: MSYS2 starts that window
+    in a way taskkill /T cannot follow, and the window keeps ssh's output pipe,
+    so reading the output would wait until someone closes it (checked on
+    18 Dec 2026).
+    """
+
+    def __init__(self, process: subprocess.Popen) -> None:
+        self._process = process
+        self._job = None
+        if not sys.platform.startswith("win"):
+            return
         try:
-            raw, _ = process.communicate(pending, timeout=0.2)
-            return CommandResult(process.returncode, _clean_output(raw))
-        except subprocess.TimeoutExpired:
-            pending = None
+            kernel32 = ctypes.windll.kernel32
+            kernel32.CreateJobObjectW.restype = wintypes.HANDLE
+            kernel32.AssignProcessToJobObject.argtypes = [wintypes.HANDLE, wintypes.HANDLE]
+            job = kernel32.CreateJobObjectW(None, None)
+            if job and kernel32.AssignProcessToJobObject(job, int(process._handle)):
+                self._job = job
+            elif job:
+                kernel32.CloseHandle(wintypes.HANDLE(job))
+        except (OSError, AttributeError, ValueError):
+            self._job = None
+
+    def stop(self) -> None:
+        if self._job is not None:
+            kernel32 = ctypes.windll.kernel32
+            kernel32.TerminateJobObject.argtypes = [wintypes.HANDLE, wintypes.UINT]
+            kernel32.TerminateJobObject(self._job, 1)
+        _stop_process(self._process)
+
+    def close(self) -> None:
+        if self._job is not None:
+            ctypes.windll.kernel32.CloseHandle(wintypes.HANDLE(self._job))
+            self._job = None
 
 
 def _clean_output(raw: bytes | None) -> str:
@@ -250,15 +298,35 @@ def _clean_output(raw: bytes | None) -> str:
 class ConnectResult:
     ok: bool
     message: str
+    registered: bool = False  # the key was added to QRIScloud in this attempt
 
 
 LOCKOUT_ADVICE = "Wait ten minutes before trying again: repeated failed logins lock the account for a while."
 
 
+_NETWORK_ERRORS = (
+    "connection timed out",
+    "operation timed out",
+    "could not resolve hostname",
+    "connection refused",
+    "no route to host",
+    "network is unreachable",
+    "ssh test timed out",
+)
+
+
 def _connection_failed(result: CommandResult) -> bool:
-    """True when no login was attempted (timeout, DNS, refused), so another host is safe to try."""
+    """True only for a known network error, when no login was attempted.
+
+    Only then is the other host tried. Anything unclear counts as a login
+    attempt, so a second password prompt can never follow a refused one.
+    """
     lowered = result.output.lower()
-    return result.returncode in (124, 255) and "permission denied" not in lowered and "passphrase" not in lowered
+    return (
+        result.returncode != 0
+        and "permission denied" not in lowered
+        and any(error in lowered for error in _NETWORK_ERRORS)
+    )
 
 
 def connect_key(
@@ -320,6 +388,8 @@ def connect_key(
     if registered.returncode != 0 or REGISTERED_MARKER not in registered.output:
         if _connection_failed(registered):
             return ConnectResult(False, _network_message(registered))
+        if registered.returncode == 124:
+            return ConnectResult(False, "The password window was not answered in time. Click the button to try again.")
         return ConnectResult(
             False,
             "QRIScloud did not accept the login, so the key was not registered. Check the username and "
@@ -331,11 +401,12 @@ def connect_key(
     if cancelled():
         return ConnectResult(False, "Cancelled.")
     if result.returncode == 0:
-        return ConnectResult(True, "Connected. Your key now works on QRIScloud.")
+        return ConnectResult(True, "Connected. Your key now works on QRIScloud.", registered=True)
     return ConnectResult(
         False,
         "The key was registered, but the test login with it failed. Click the button to test again.\n\n"
         f"ssh said:\n{result.output or '(nothing)'}",
+        registered=True,
     )
 
 
