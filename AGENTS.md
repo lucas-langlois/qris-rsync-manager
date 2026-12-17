@@ -120,6 +120,15 @@ Prefer SSH key authentication. Passphrases may be held in memory for the current
 
 QRIScloud host keys are trusted per user. Do not weaken the check that rejects an unexpected server identity.
 
+First-time setup (`app/core/first_setup.py`, `app/gui/setup_guide_dialog.py`) does the whole setup in the app, so users never open PowerShell:
+
+- The tools page is skipped when rsync, ssh and ssh-keygen are found (the shared VM already has MSYS2). The app does not install MSYS2 itself.
+- `create_key` never overwrites: it refuses when the key or its `.pub` exists. The passphrase reaches ssh-keygen through the askpass helper, never `-N` on the command line (checked with OpenSSH 10.3 on 18 Dec 2026).
+- `run_register_key` adds the public key to `~/.ssh/authorized_keys` over a password login. The UQ password is typed into the interactive askpass window, so the app never holds it. Keep `NumberOfPasswordPrompts=1` and never try the second host after a refused login (`_connection_failed`): repeated failures lock the account for ten minutes. QRIScloud offered `publickey,gssapi-keyex,gssapi-with-mic,password` on 18 Dec 2026.
+- `connect_key` checks an existing key's passphrase locally (`passphrase_opens_key`) before any login.
+- Setup opens by itself only from `show()`, while the single profile is the untouched placeholder (`needs_first_time_setup`). Do not open it from `MainWindow.__init__`: tests build the window.
+- Wizard tests must inject `detect_tools` and `key_path`, so they never depend on this computer's MSYS2 or touch the real `~/.ssh`.
+
 Profile export and import (`export_profiles`, `read_profile_file`, `adapt_profile_to_this_computer`, `merge_imported_profiles` in `app/core/profiles.py`) must never include secrets or private keys. Import accepts the export format or a copied `profiles.json` (with or without a BOM) and points key and rsync paths at the current computer.
 
 ## GUI and Background Work

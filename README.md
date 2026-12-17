@@ -39,7 +39,7 @@ On first launch, Windows may show a security warning because this is not yet a c
 - Atomic profile saving, backup recovery, and isolation of malformed profile records
 - SSH key authentication with in-app passphrase prompt
 - Session-only passphrase reuse, shared by profiles that use the same SSH key; passphrases are not saved
-- First-time setup guide for MSYS2, rsync, SSH keys, QRIScloud key registration, and profiles
+- In-app first-time setup: checks for rsync and SSH, creates the SSH key, registers it with QRIScloud, tests the login and saves the profile, with no PowerShell needed
 - Per-user QRIScloud host-key trust with protection against unexpected server identity changes
 - Automatic fallback between `ssh1.qriscloud.org.au` and `ssh2.qriscloud.org.au`
 - Upload and download with rsync
@@ -66,7 +66,7 @@ C:\msys64\usr\bin\rsync.exe
 C:\msys64\usr\bin\ssh.exe
 ```
 
-If you are unfamiliar with these tools, open the app and click **First-time setup**. The wizard checks whether both programs are present and explains the installation and verification steps.
+The app checks for both programs. **First-time setup** skips the installation page when they are found, and shows the installation steps with a **Check again** button when they are not.
 
 ### Option A: Install MSYS2 with winget
 
@@ -117,9 +117,23 @@ Install to the default location, `C:\msys64`, then run the same `pacman` command
 
 ## SSH Key Setup
 
-The instructions below assume you already have a QRIScloud/UQ account and that this account has been granted access to the Q collection. In the app, click **First-time setup** beside the profile controls for a beginner-friendly walkthrough covering rsync, SSH, the key pair, and a pre-filled profile form.
+The instructions below assume you already have a QRIScloud/UQ account and that this account has been granted access to the Q collection.
 
 Have your UQ username and collection ID (for example `Q0101`) ready. If you have both staff and student identities, use the exact identity that was granted collection access.
+
+### In the app (recommended)
+
+**First-time setup** opens by itself for a new user, and from the button beside the profile controls. It does every step in the app:
+
+1. **Details**: UQ username and collection ID.
+2. **Transfer tools**: shown only when rsync, SSH or ssh-keygen is missing.
+3. **SSH key**: uses `%USERPROFILE%\.ssh\qriscloud_ed25519` if it exists (never overwritten), otherwise creates it with a passphrase of at least 8 characters. Another existing key can be chosen instead.
+4. **Connect**: tests the key. If QRIScloud does not know it, ssh logs in once with the UQ password, typed into a **QRIScloud login** window, and appends the public key to `~/.ssh/authorized_keys`. The key is then tested again.
+5. **Save profile**: the profile is saved and the collection opens.
+
+The app never sees the UQ password: ssh shows the prompt through the askpass window and reads the answer itself. Only one password attempt is made per click, and a refused login is never retried on the second host, because repeated failures lock the account for ten minutes. If password login is refused, **Copy my public key** gives the line to send to UQ ITS or QRIScloud support.
+
+### By hand
 
 Create a QRIScloud SSH key if you do not already have one. `Ed25519` is simply the
 secure type of SSH key being created; users do not need to configure or understand
@@ -146,7 +160,7 @@ The app may ask for the SSH key passphrase. It keeps the passphrase in memory fo
 
 On the first connection, the app automatically records the QRIScloud server identity in a per-user file under `%APPDATA%\QRISRsyncManager`. A new host is trusted once; an unexpected identity change is rejected. Users do not need to configure MSYS2 `known_hosts` manually, including on shared Windows servers.
 
-Creating the key files does not register the key with the server. The in-app guide provides a PowerShell command that logs in once with your normal UQ password and adds only the public `.pub` key to your remote account. Never share the private key file.
+Creating the key files does not register the key with the server. **First-time setup** registers it for you (see above); by hand, append the one line of the `.pub` file to `~/.ssh/authorized_keys` in your QRIScloud account. Never share the private key file.
 
 See the official [QRISdata collection guide](https://www.qriscloud.org.au/support/qriscloud-documentation/93-using-qrisdata-collections) for account, collection path, host, and support details, and [Microsoft's OpenSSH key guide](https://learn.microsoft.com/en-us/windows-server/administration/openssh/openssh_keymanagement) for Windows key-pair details.
 
@@ -709,9 +723,9 @@ dist\QRIS_Rsync_Manager_Windows_Guide.pdf
 After building the executable:
 
 ```powershell
-git tag v1.3.9
-git push origin main v1.3.9
-gh release create v1.3.9 .\dist\QRISRsyncManager.exe .\dist\QRIS_Rsync_Manager_Windows_Guide.pdf --title "QRIS Rsync Manager v1.3.9" --notes-file <notes outside the repo>
+git tag v1.4.0
+git push origin main v1.4.0
+gh release create v1.4.0 .\dist\QRISRsyncManager.exe .\dist\QRIS_Rsync_Manager_Windows_Guide.pdf --title "QRIS Rsync Manager v1.4.0" --notes-file <notes outside the repo>
 ```
 
 Release notes live only in the GitHub release description. Do not add `RELEASE_NOTES_*.md` files to the repository; write the notes in a temporary file outside the repo (or use `--notes` / the web editor).

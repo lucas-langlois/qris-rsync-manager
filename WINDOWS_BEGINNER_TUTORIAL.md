@@ -3,9 +3,9 @@
 
 For researchers who have already been invited to their UQ QRIScloud collection.
 
-You will install the transfer tools, connect your account, and practise with one small text file. You do not need Python or programming experience.
+The app sets up the connection for you, step by step, and then you practise with one small text file. You do not need Python, PowerShell or programming experience.
 
-**Use this PDF alongside the app's First-time setup guide.** After opening the app in step 2, click **First-time setup** beside the **Profile** controls. The PDF explains its steps in more detail and then walks you through your first transfers.
+**Setup happens inside the app.** The first time you open it, **First-time QRIScloud setup** starts by itself. You can also open it later with **First-time setup** beside the **Profile** controls. This PDF explains each of its pages and then walks you through your first transfers.
 
 Read one step, do it, then check the expected result before continuing.
 
@@ -19,28 +19,29 @@ The left browser shows **Local** files on your computer. The right browser shows
 
 1. Confirm your account details.
 2. Open the app from the shared folder.
-3. Install and update MSYS2.
-4. Install and check rsync and OpenSSH.
-5. Create or reuse an SSH key safely.
-6. Register the public key.
-7. Create an app profile.
-8. Test SSH and browse your collection.
+3. Install MSYS2, only if the app says the transfer tools are missing.
+4. Install rsync and OpenSSH, only if they are missing.
+5. Create your SSH key in the app.
+6. Connect the key to QRIScloud in the app.
+7. Save your profile.
+8. Browse your collection.
 9. Compare and upload a tiny test folder.
 10. Download the test file into a separate folder.
 11. Understand folder destinations, automatic archives, and transfer receipts.
 12. Organise files and copy between collections.
 13. Resolve common problems.
 
-### Two windows for commands
+On a computer where MSYS2 is already installed, such as the shared virtual machine, the app skips steps 3 and 4 by itself.
 
-A **terminal** is a window where you type commands. This guide labels every command with the window to use.
+### What you will be asked to type
 
-- **PowerShell:** open Start, type `PowerShell`, and open Windows PowerShell. Its prompt usually begins with `PS C:\`.
-- **MSYS2 MSYS:** open Start, type `MSYS2 MSYS`, and open that shortcut. Its prompt includes `MSYS` and usually ends with `$`.
+Setup asks for four things. Have them ready:
 
-Copy only the text inside a command box, paste it into the named terminal, and press Enter. Run command boxes in order. Do not type `PS C:\` or `$`. Keep quotation marks exactly as shown.
+- your **UQ username** and **collection ID** (step 1);
+- a new **passphrase** for your key, which you choose (step 5);
+- your **UQ password**, once, in a small login window (step 6).
 
-Example names such as **Alex**, **uqabcdef**, and **Q0101** are illustrations. Replace them with your details. PowerShell's `$env:USERPROFILE` automatically means your own Windows user folder; leave that text unchanged.
+Example names such as **Alex**, **uqabcdef**, and **Q0101** are illustrations. Replace them with your details.
 
 <!-- pagebreak -->
 
@@ -67,60 +68,56 @@ You do not download or install the app. It is kept in the same shared folder as 
 
 If you cannot open the shared folder, ask the person who manages the app for your team.
 
-**Expected result:** the app opens with profile controls at the top, Local and Remote browsers, transfer buttons, and a Log panel. It may report that rsync or SSH is missing; the next steps install them.
+**Expected result:** the app opens with profile controls at the top, Local and Remote browsers, transfer buttons, and a Log panel. On your first visit, the **First-time QRIScloud setup** window opens on top of it.
 
-You can keep the app open while reading, but close it before updating MSYS2. The executable contains the application itself. The transfer programs are installed separately.
-
-<!-- pagebreak -->
-
-## Use the in-app setup guide
-
-Click **First-time setup** beside the **Profile** selector at the top of the app. It opens **First-time QRIScloud setup**. Use **Next** and **Back** to move through its pages; the table shows where to find the matching explanations in this PDF.
-
-| In-app setup page | Matching PDF step |
-| --- | --- |
-| 1. Enter the details you were given | Step 1: username and collection ID. |
-| 2. Install rsync and SSH | Steps 3-4: MSYS2, updates, and tool checks. |
-| 3. Create your SSH key | Step 5: check existing keys before creating one. |
-| 4. Register the public key | Step 6: add the public key to your account. |
-| 5. Check the profile | Step 7: review and save the connection settings. |
-| 6. Test before transferring files | Step 8: Test SSH and load your collection; steps 9-10: practise transfers. |
-
-The setup guide explains what to do and offers **Copy** buttons; it does not run those commands for you. Paste them into the terminal named in the instructions. Complete each action once, using the app or PDF instructions. After closing the app for MSYS2 updates, reopen **First-time setup** when you reach PDF step 7 to create the profile.
+The executable contains the application itself. The transfer programs (rsync and SSH) come from MSYS2, which is installed separately. The app checks for them and tells you if they are missing.
 
 <!-- pagebreak -->
 
-## 3. Install and update MSYS2
+## Use the in-app setup
+
+If the setup window is not open, click **First-time setup** beside the **Profile** selector at the top of the app. Use **Next** and **Back** to move through its pages. **Next** stays grey until the step on the page is done.
+
+| Setup page | What happens | PDF step |
+| --- | --- | --- |
+| Enter the details you were given | You type your UQ username and collection ID. | 1 |
+| Install the transfer tools | Shown only if rsync or SSH is missing. | 3-4 |
+| Your SSH key | The app finds your key, or creates one with the passphrase you choose. | 5 |
+| Connect your key to QRIScloud | The app registers the key with your UQ password, then tests the login. | 6 |
+| Setup finished | You check the summary and click **Save profile**. | 7 |
+
+You can close the setup window at any time and open it again later. It never overwrites an existing key, and running it twice does not register the key twice.
+
+<!-- pagebreak -->
+
+## 3. Install MSYS2 (only if the tools are missing)
+
+**Skip steps 3 and 4 if the setup window went straight from your details to "Your SSH key".** That means rsync and SSH are already installed, as they are on the shared virtual machine.
+
+If the setup window shows **Install the transfer tools**, the programs were not found. On a shared or managed computer, ask IT to install them: ordinary users usually cannot.
 
 **Window: your web browser and the MSYS2 installer.**
 
-1. Close QRIS Rsync Manager and any existing MSYS2 terminals.
-2. Open the [official MSYS2 website](https://www.msys2.org/).
-3. Download the installer offered for your computer. Follow the site's current Windows and hardware requirements. If you are unsure which installer matches your machine, ask IT.
-4. Run the installer and keep the installation folder `C:\msys64`.
-5. Complete installation. The installer may open a UCRT64 terminal. Close that window and open **MSYS2 MSYS** from Start for the commands below.
+1. Click **Open the official MSYS2 website** in the setup window, or open the [official MSYS2 website](https://www.msys2.org/).
+2. Download the installer offered for your computer. If you are unsure which installer matches your machine, ask IT.
+3. Run the installer and keep the installation folder `C:\msys64`.
+4. Complete installation. The installer may open a UCRT64 terminal. Close that window.
 
-If MSYS2 is already installed at `C:\msys64`, update it rather than installing another copy. On a shared server, IT may need to do this because ordinary users cannot write to the installation folder. Each researcher should still use their own Windows account and SSH key.
-
-**Window: MSYS2 MSYS.** Paste and run:
+**Window: MSYS2 MSYS.** A **terminal** is a window where you type commands. Open Start, type `MSYS2 MSYS`, and open that shortcut. In the setup window, click **Copy MSYS2 install commands**, or type the commands below. Run them one line at a time:
 
 ```bash
 pacman -Syu
 ```
 
-`pacman` is MSYS2's software installer and updater. This command updates the installed software. When asked whether to proceed, type `Y` and press Enter.
+`pacman` is MSYS2's software installer and updater. When asked whether to proceed, type `Y` and press Enter.
 
-If it says all MSYS2 processes must close, accept that request. Reopen **MSYS2 MSYS**, then run the same command again:
+If it says all MSYS2 processes must close, accept that request. Reopen **MSYS2 MSYS**, then run the same command again.
 
-```bash
-pacman -Syu
-```
-
-**Checkpoint:** the update completes without errors. After any requested restart, the second run must also finish. It may say there is nothing to do. Do not skip that second run after a core update.
+**Checkpoint:** the update completes without errors. After any requested restart, the second run must also finish. It may say there is nothing to do.
 
 The restart procedure follows [MSYS2's updating instructions](https://www.msys2.org/docs/updating/). If you see permission, download, or signature errors, use step 13 before continuing.
 
-## 4. Install rsync and OpenSSH
+## 4. Install rsync and OpenSSH (only if they are missing)
 
 **Window: MSYS2 MSYS.** Run:
 
@@ -130,159 +127,112 @@ pacman -S --needed rsync openssh
 
 Type `Y` if asked. OpenSSH supplies `ssh.exe` and `ssh-keygen.exe`; the latter creates your login key. The official package pages list [rsync](https://packages.msys2.org/packages/rsync) and [OpenSSH](https://packages.msys2.org/packages/openssh).
 
-**Window: PowerShell.** Run these checks, one line at a time:
+**Window: QRIS Rsync Manager.** Go back to the setup window and click **Check again**.
 
-```powershell
-& "C:\msys64\usr\bin\rsync.exe" --version
-& "C:\msys64\usr\bin\ssh.exe" -V
-```
-
-The `&` tells PowerShell to run the program at the quoted address.
-
-**Expected result:** the first command prints rsync version information; the second prints an OpenSSH version. Version numbers will vary. If either file is missing, stop here and check the installation path and package command.
+**Expected result:** the page shows **Ready** in green and **Next** becomes available. If it still lists a missing program, check that MSYS2 is in `C:\msys64` and run the package command again.
 
 <!-- pagebreak -->
 
-## 5. Create or safely reuse an SSH key
+## 5. Create your SSH key in the app
 
-An **SSH key pair** consists of two files. The app uses the private file to prove your identity; the server holds the matching public file.
+An **SSH key pair** consists of two files in the `.ssh` folder of your Windows user folder. The app uses the private file to prove your identity; QRIScloud holds the matching public file.
 
-| File | What to do with it |
+| File | What it is |
 | --- | --- |
-| `qriscloud_ed25519` | Private key. Keep it on your computer and choose it in the app. Never email, upload to your research collection, or share it. |
-| `qriscloud_ed25519.pub` | Public key. Register this file with QRIScloud. It ends in `.pub`. |
+| `qriscloud_ed25519` | Private key. It stays on your computer. Never email, upload to your research collection, or share it. |
+| `qriscloud_ed25519.pub` | Public key. This is the part QRIScloud is given. It ends in `.pub`. |
 
-`Ed25519` is the name of the key type. `qriscloud_ed25519` is a suggested filename, not your username. A **passphrase** protects the private key if someone obtains the file. It is separate from your UQ password. [Microsoft's key guide](https://learn.microsoft.com/en-us/windows-server/administration/openssh/openssh_keymanagement) explains the pair and why the private key must stay private.
+`Ed25519` is the name of the key type. `qriscloud_ed25519` is the filename the app uses, not your username. [Microsoft's key guide](https://learn.microsoft.com/en-us/windows-server/administration/openssh/openssh_keymanagement) explains the pair and why the private key must stay private.
 
-### Check first
+**Window: First-time QRIScloud setup, page "Your SSH key".**
 
-**Window: PowerShell.** Run:
+### If the page says a key was found
 
-```powershell
-Get-ChildItem -Force "$env:USERPROFILE\.ssh" -ErrorAction SilentlyContinue
-```
+You already have `qriscloud_ed25519` and its `.pub` file. The app uses them and changes nothing. Click **Next**. You need that key's passphrase in step 6.
 
-This lists names, not private key contents. No output can simply mean the folder does not yet exist.
+### If you do not have a key yet
 
-1. If you already have an OpenSSH private key and its matching `.pub` file for this account, you can reuse them. You must know its passphrase, if one was set. Skip creation and use those filenames in steps 6 and 7.
-2. If `qriscloud_ed25519` or `qriscloud_ed25519.pub` exists but you do not know what it is, leave it alone. Ask IT or the person helping with setup. Use a different filename for a new pair if needed, then use that name consistently.
-3. A `.pub` file alone cannot log you in. A PuTTY `.ppk` file is not the OpenSSH private-key format used by these instructions; ask for help converting or creating a separate pair.
+1. Type a **passphrase** of at least 8 characters in **New passphrase**, and again in **Type it again**. A passphrase protects the private key if someone copies the file. It is separate from your UQ password.
+2. Store the passphrase in your password manager. Nobody can recover it for you. The app asks for it once each time you open the app.
+3. Click **Create my key**.
 
-### Create a new pair only if those names are unused
+**Expected result:** the page shows **Ready** in green with the path of your new key, and **Next** becomes available.
 
-**Window: PowerShell.** Copy the whole box:
+### If you want to use another key
 
-```powershell
-$qrisKey = "$env:USERPROFILE\.ssh\qriscloud_ed25519"
-New-Item -ItemType Directory -Force "$env:USERPROFILE\.ssh" | Out-Null
-if ((Test-Path -LiteralPath $qrisKey) -or
-    (Test-Path -LiteralPath "$qrisKey.pub")) {
-    Write-Host "STOP: a key file already exists. Nothing was overwritten."
-} else {
-    & "C:\msys64\usr\bin\ssh-keygen.exe" -t ed25519 -f $qrisKey
-}
-```
+Click **Use a key I already have…** and pick the **private** file (the one without `.pub`). Its `.pub` file must be in the same folder. A PuTTY `.ppk` file is a different format and cannot be used.
 
-When asked for a passphrase, enter a memorable one and press Enter. Enter it again when asked. Nothing appears while you type; this is normal. Store it in your password manager. If an overwrite question appears, answer **n** and stop.
+If the page says a key file exists without its partner, the app has changed nothing. Ask the person helping with setup before deleting or replacing any key file.
 
-**Expected result:** messages say the identification and public key were saved, followed by a fingerprint and a small text picture. The folder now contains both files. Do not paste either file's contents into the app's path field.
+## 6. Connect your key to QRIScloud
 
-<!-- pagebreak -->
+Creating a key on your computer does not tell QRIScloud about it. This step adds your **public** key to your QRIScloud account's list of accepted keys, then tests that the key works. Your private key never leaves your computer.
 
-## 6. Register your public key with QRIScloud
+**Window: First-time QRIScloud setup, page "Connect your key to QRIScloud".**
 
-Creating a key on Windows does not register it on the server. This step adds the **public** key to your account's list of accepted keys. It does not send your private key.
+1. If the page shows a **Passphrase of this key** box, type the passphrase of your existing key. Leave it empty only if that key has none. The box is not shown for a key you have just created.
+2. Click **Connect to QRIScloud**.
+3. If QRIScloud does not know your key yet, a small window titled **QRIScloud login** asks for your password. Type your **UQ account password** and click **OK**. The password goes straight to the login. The app does not save it or write it to the log.
+4. Wait while the app registers the key and tests it. The box on the page lists each step.
 
-The app's built-in guide uses SSH for this registration. QRIScloud's [UQ RDM documentation](https://www.qriscloud.org.au/support/qriscloud-documentation/93-using-qrisdata-collections) confirms password access and public-key authentication; [OpenSSH documents the accepted-key file](https://man.openbsd.org/sshd.8#AUTHORIZED_KEYS_FILE_FORMAT). This is a command-line method, not a claim that the services portal has an SSH-key upload button.
+**Expected result:** a green message says your key works on QRIScloud, and **Next** becomes available. If your key was already registered, no password is asked and the page says so.
 
-**Window: PowerShell.** Run this first:
+The app asks for the password once per attempt. If the login is refused, check your username on the first page and your password, and wait ten minutes before trying again: QRIScloud locks an account for a while after repeated failed logins. Registration appends to your `authorized_keys` file on QRIScloud, keeps the keys already there, and adds your key only once. [OpenSSH documents that file](https://man.openbsd.org/sshd.8#AUTHORIZED_KEYS_FILE_FORMAT).
 
-```powershell
-Get-Content "$env:USERPROFILE\.ssh\qriscloud_ed25519.pub"
-```
+### If the login keeps being refused
 
-**Expected result:** one long line beginning `ssh-ed25519`, followed by letters and numbers. Copy the whole line if support asks for your public key. If you reused a differently named key, replace `qriscloud_ed25519.pub` with its actual public filename.
+Do not keep retrying. Click **Copy my public key** and paste it into a message to UQ ITS (for a UQ RDM collection) or QRIScloud support, asking them to register it for your account. The public key is one long line beginning `ssh-ed25519`. Never send the private file.
 
-### Add it to your account
-
-**Window: PowerShell.** Copy the whole box. It asks you to type your real UQ username, so no example username is submitted by accident.
-
-```powershell
-$qrisUser = Read-Host "Enter the UQ username granted collection access"
-$qrisPublicKey = "$env:USERPROFILE\.ssh\qriscloud_ed25519.pub"
-if ($qrisUser -notmatch '^[A-Za-z0-9._-]+$') {
-    Write-Host "STOP: enter your login name only, without spaces or @."
-} elseif (-not (Test-Path -LiteralPath $qrisPublicKey)) {
-    Write-Host "STOP: the public key file was not found. Check its name."
-} else {
-    $qrisRegisterCommand = "umask 077; mkdir -p ~/.ssh; " +
-        "printf '\n' >> ~/.ssh/authorized_keys; " +
-        "cat >> ~/.ssh/authorized_keys; " +
-        "chmod 700 ~/.ssh; chmod 600 ~/.ssh/authorized_keys"
-    Get-Content -LiteralPath $qrisPublicKey |
-        & "C:\msys64\usr\bin\ssh.exe" -T "$qrisUser@ssh1.qriscloud.org.au" $qrisRegisterCommand
-    Write-Host "Registration command exit code: $LASTEXITCODE"
-}
-```
-
-For an existing key with another name, edit the `$qrisPublicKey` line before running. Copy the whole box so the multi-line command stays together.
-
-1. On a first connection, SSH may ask whether you trust the server and show a **fingerprint**, a short identifier for its key. Confirm that the hostname is `ssh1.qriscloud.org.au`. Obtain the expected fingerprint from QRIScloud support or IT and compare it before typing `yes`.
-2. If asked for `username@ssh1.qriscloud.org.au's password`, enter your **UQ account password**, then press Enter. Characters remain invisible.
-3. Wait for the PowerShell prompt to return. An exit code of **0** means the command completed. Continue to **Test SSH** to confirm that key login actually works.
-
-The command appends to `authorized_keys`, preserving existing key entries, and restricts access to that file. Run it once after success. If password login is refused, ask support to register the `.pub` key; do not keep guessing passwords. After repeated failed logins, QRIScloud advises waiting ten minutes before trying again.
+Meanwhile, tick **Skip for now** to save your profile. Once support confirms the key is registered, select the profile and click **Test SSH**.
 
 <!-- pagebreak -->
 
-## 7. Create your app profile
+## 7. Save your profile
 
-**Window: QRIS Rsync Manager.** A **profile** saves connection settings so you do not have to retype them.
+A **profile** saves connection settings so you do not have to retype them.
 
-1. Open `QRISRsyncManager.exe`.
-2. Reopen **First-time setup** beside the **Profile** controls. This is the same in-app guide introduced in PDF step 2. Enter your actual UQ username and collection ID.
-3. Work through the pages. You have already done the installation and key steps; do not create another key or repeat successful registration.
-4. At the end, click **Create profile**. Review the profile form and click **OK**.
+**Window: First-time QRIScloud setup, page "Setup finished".**
 
-Alternatively, click **New** beside the Profile selector to enter the same settings directly.
+1. Read the summary. It lists the profile the app will save:
 
-| Field | Enter this |
+| Field | What you should see |
 | --- | --- |
-| Profile name | A label you recognise, such as `Reef survey collection`. |
-| Username | Your actual UQ login name that has collection access. No email address or `@host`. |
-| Host | `ssh1.qriscloud.org.au` |
-| Collection ID | Your actual Q number, for example `Q0101`. |
+| Profile name | Your collection ID, for example `Q0101`. You can rename it later with **Edit**. |
+| Username | Your actual UQ login name that has collection access. |
+| Host | `ssh1.qriscloud.org.au`. The app also tries ssh2 by itself. |
 | Remote path | `/data/` followed by your Q number; for example `/data/Q0101`. |
-| SSH port | `22` |
-| SSH key path | Your private key file, without `.pub`. Use **Browse** to select it. |
-| rsync executable | `C:\msys64\usr\bin\rsync.exe` |
+| SSH key | Your private key file, without `.pub`. |
+| rsync | `C:\msys64\usr\bin\rsync.exe` |
 
-**Example only:** if your Windows account is Alex, the private key could be `C:\Users\Alex\.ssh\qriscloud_ed25519`. Choose the file under your own Windows account. Paths entered in the app do not need enclosing quotation marks.
+2. If a value is wrong, click **Back** and correct it.
+3. Click **Save profile**.
 
-The setup wizard pre-fills the suggested key filename. When you click **New** or **Edit**, the app also fills an empty **SSH key path** from your other profiles, or from a single QRIScloud key it finds in your `.ssh` folder. Check the suggestion: if you reused another key, change **SSH key path** to its real private file. If you try to save a profile with no key, or with a key file that does not exist, the app warns you first, because QRIScloud normally refuses the connection without one. The app saves settings, but does not save your UQ password or key passphrase.
+**Expected result:** the setup window closes, your profile is selected at the top of the app, and the **Remote** panel loads your collection. The app saves the settings, but does not save your UQ password or key passphrase.
+
+### Adding another collection later
+
+Run **First-time setup** again with the other collection ID: it reuses your key and connects without asking for your password. Or click **New** beside the Profile selector and fill in the same fields by hand. When you click **New** or **Edit**, the app fills an empty **SSH key path** from your other profiles. If you try to save a profile with no key, or with a key file that does not exist, the app warns you first.
 
 ### Where is the SSH executable field?
 
-This version has a profile field for **rsync executable**, but no editable SSH executable field. It automatically looks for `C:\msys64\usr\bin\ssh.exe`, then certain Git/OpenSSH installation paths. Keeping MSYS2 at its default location is the simplest setup.
-
-If MSYS2 is installed elsewhere, **Browse** can change the rsync path, but that alone does not tell the app where SSH is. Ask IT to help with a supported installation; do not assume both tools can be set in the profile form.
-
-**Checkpoint:** select your saved profile in the top selector. Check the app's tool status. Both rsync and SSH should be found. If you need to correct a value, click **Edit** and then **OK**.
+The profile form has a field for **rsync executable**, but no editable SSH executable field. The app automatically looks for `C:\msys64\usr\bin\ssh.exe`, then certain Git/OpenSSH installation paths. Keeping MSYS2 at its default location is the simplest setup.
 
 <!-- pagebreak -->
 
 ## 8. Test SSH and browse your collection
 
+Setup has already tested the login and loaded your collection. Use this step to check it, and whenever you want to test the connection again.
+
 **Window: QRIS Rsync Manager.**
 
 1. Select your profile and click **Test SSH**, at the right of the Profile box.
-2. If asked for your **SSH key passphrase**, enter the one you chose in step 5. This is not your UQ password. The app keeps it only for the current session.
+2. If asked for your **SSH key passphrase**, enter the one you chose in step 5. This is not your UQ password. The app keeps it only for the current session, so it asks again the next time you open the app.
 3. Read the Log panel. Look for `QRIS_SSH_OK` and `SSH test succeeded using ...`. An exit code of **0** means success.
 4. In the **Remote** panel, check that **Path** is `/data/` plus your actual collection ID. Click **Load**.
 
 **Expected result:** the Remote table shows items in your collection, or an empty listing if the collection is empty. A successful SSH test confirms login, but loading the collection is the separate check that your account can access its path.
 
-The app tries the other direct host if the first one fails. It records a new server key automatically in its own per-user trust file. That is a first-use trust policy, not an independent fingerprint verification. Later connections reject an unexpected server-key change. The terminal in step 6 and the app can use different trust files, so their first-connection behavior differs.
+The app tries the other direct host if the first one fails. It records a new server key automatically in its own per-user trust file. That is a first-use trust policy, not an independent fingerprint verification. Later connections reject an unexpected server-key change.
 
 ### Learn the browsers before transferring
 
@@ -481,14 +431,16 @@ Read the **first specific error** in the Log as well as the final exit code. A n
 
 | What you see | What to check or do |
 | --- | --- |
-| `pacman` is not recognised | Open **MSYS2 MSYS**, not PowerShell. Run the package command there. |
+| Setup shows **Install the transfer tools** | rsync or SSH was not found. Follow steps 3 and 4, or ask IT on a shared computer, then click **Check again**. |
+| `pacman` is not recognised | Open **MSYS2 MSYS**, not another terminal. Run the package command there. |
 | MSYS2 update closes the terminal | Reopen **MSYS2 MSYS** and run `pacman -Syu` again before installing packages. |
 | `Permission denied` during package installation | The MSYS2 installation may be shared or protected. Ask IT to update/install the packages. |
 | Package download or signature error | Check internet access and consult [MSYS2's updating page](https://www.msys2.org/docs/updating/). Ask IT if it persists; do not disable signature checks. |
-| rsync, SSH, or ssh-keygen file not found | Check `C:\msys64\usr\bin` and rerun the package installation in step 4. Restart the app after installation. |
-| The key-creation box says `STOP` | A named key file exists. Keep it; reuse a known pair or choose another name. Do not overwrite it. |
-| No visible letters while entering a password/passphrase | Normal terminal behavior. Type it and press Enter. |
-| Public key is missing | Confirm the filename and folder. Do not send the private file as a substitute. |
+| "A key file exists" or "Check needed" on the key page | The app never overwrites a key. Use the existing pair if you know its passphrase, pick another key, or ask for help. |
+| "That is not the passphrase of this key" | The passphrase is checked on your computer before any login. Retype it. A forgotten passphrase cannot be recovered. |
+| "QRIScloud did not accept the login" | Check the UQ username on the first setup page and your UQ password. Wait ten minutes before trying again. If it persists, see step 6 for sending your public key to support. |
+| "Could not reach QRIScloud" | Check the internet connection and any VPN your network needs, then click **Connect to QRIScloud** again. |
+| The password window did not appear | It can open behind other windows. Look for **QRIScloud login** on the taskbar. |
 
 ### Connecting and transferring
 
@@ -548,6 +500,6 @@ Links in the PDF are clickable. Installation and account instructions were check
 - [Microsoft OpenSSH key management](https://learn.microsoft.com/en-us/windows-server/administration/openssh/openssh_keymanagement) for key-pair and passphrase guidance.
 - [OpenSSH authorized-key documentation](https://man.openbsd.org/sshd.8#AUTHORIZED_KEYS_FILE_FORMAT) for public-key registration on the server.
 
-App labels, profile fields, folder destinations, archive behavior, transfer receipts, file organising, and collection copies were checked against the repository's README, built-in setup guide, and implementation of **v1.3.1**. The registration command adapts the built-in method to use the installed MSYS2 SSH program explicitly and set accepted-key permissions. It has not been run against a live QRIScloud account for this guide.
+App labels, profile fields, folder destinations, archive behavior, transfer receipts, file organising, and collection copies were checked against the repository's README and implementation. The setup steps were checked against **v1.4.0**. On 18 December 2026, QRIScloud's SSH hosts offered password login, which the app uses once to register the public key.
 
 The guide uses text path diagrams rather than simulated app screenshots. The editable source is `WINDOWS_BEGINNER_TUTORIAL.md` in the repository; the printable guide is built with `packaging/build_tutorial_pdf.py`.
