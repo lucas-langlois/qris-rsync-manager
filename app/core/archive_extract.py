@@ -37,6 +37,9 @@ PART_SUFFIX = ".qris-part"
 INCOMING_DIR_NAME = "incoming"
 # Antivirus or a folder view can hold a new file open for a moment on Windows.
 BUSY_RETRY_SECONDS = 10.0
+_WINDOWS_DEVICE_NAMES = frozenset(
+    {"CON", "PRN", "AUX", "NUL", *(f"COM{n}" for n in range(1, 10)), *(f"LPT{n}" for n in range(1, 10))}
+)
 INVENTORY_COLUMNS = "filename\tbytes\tmodified_utc"
 _FRAME_FIELDS = 3
 
@@ -64,6 +67,9 @@ class ExtractRecord:
     name: str
     size: int
     modified_ns: int
+    # The archive's inventory when the file was got: a replaced archive no longer counts.
+    inventory_size: int
+    inventory_modified_ns: int
 
 
 def is_archive_path(remote_path: str) -> bool:
@@ -85,10 +91,10 @@ def _validated_tar_path(tar_path: str) -> str:
 def build_archive_info_command(
     profile: Profile, tar_path: str, ssh_path: str | None = None, batch_mode: bool = True
 ) -> list[str]:
-    """Size and disk blocks of the archive and its inventory. Reads no file data."""
+    """Size, disk blocks and time of the archive and its inventory. Reads no file data."""
     clean = _validated_tar_path(tar_path)
     paths = " ".join(shlex.quote(path) for path in (clean, inventory_path_for(clean)))
-    remote = f"find {paths} -maxdepth 0 -printf '%s\\t%b\\t%p\\n'"
+    remote = f"find {paths} -maxdepth 0 -printf '%s\\t%b\\t%T@\\t%p\\n'"
     return [*build_remote_ssh_base(profile, ssh_path=ssh_path, batch_mode=batch_mode), remote]
 
 
@@ -120,13 +126,15 @@ def member_list_bytes(members: list[ArchiveMember]) -> bytes:
     return b"".join(member.name.encode("utf-8") + b"\0" for member in members)
 
 
-def parse_archive_info(text: str) -> dict[str, tuple[int, int]]:
-    """{path: (size, blocks)} from ``build_archive_info_command`` output."""
-    found: dict[str, tuple[int, int]] = {}
+def parse_archive_info(text: str) -> dict[str, tuple[int, int, int]]:
+    """{path: (size, blocks, modified ns)} from ``build_archive_info_command`` output."""
+    found: dict[str, tuple[int, int, int]] = {}
     for line in text.split("\n"):
-        parts = line.rstrip("\r").split("\t", 2)
-        if len(parts) == 3 and parts[0].isdigit() and parts[1].isdigit():
-            found[parts[2]] = (int(parts[0]), int(parts[1]))
+        parts = line.rstrip("\r").split("\t", 3)
+        if len(parts) == 4 and parts[0].isdigit() and parts[1].isdigit():
+            modified = parse_tar_mtime(parts[2])
+            if modified is not None:
+                found[parts[3]] = (int(parts[0]), int(parts[1]), modified)
     return found
 
 
@@ -160,12 +168,14 @@ def parse_inventory(text: str) -> list[ArchiveMember]:
 
 
 def is_safe_member_name(name: str) -> bool:
-    """App archives hold bare file names: never a folder, drive or '..'."""
+    """App archives hold bare file names: never a folder, drive, '..' or a device name."""
     if not name or name in {".", ".."} or "\0" in name:
         return False
     if "/" in name or "\\" in name or ":" in name:
         return False
-    return name.strip(" .") != ""
+    if name.strip(" .") == "" or name.endswith((" ", ".")):
+        return False
+    return name.split(".", 1)[0].strip().upper() not in _WINDOWS_DEVICE_NAMES
 
 
 def local_name(member_name: str) -> str:
@@ -297,7 +307,13 @@ class ArchiveStreamWriter:
         mtime_ns = self._mtime_ns if self._mtime_ns is not None else member.modified_ns
         _retry_while_busy(lambda: os.utime(temp, ns=(mtime_ns, mtime_ns)))
         # os.rename refuses to replace an existing file on Windows.
-        _retry_while_busy(lambda: os.rename(temp, target))
+        try:
+            _retry_while_busy(lambda: os.rename(temp, target))
+        except FileExistsError as exc:
+            raise ArchiveStreamError(
+                f"{target.name}: a file with this name is already here (it appeared during the run, or two "
+                "archived names mean the same on Windows). It was not replaced."
+            ) from exc
         self._member = None
         self._temp = None
         self.done.append(member)
@@ -347,11 +363,26 @@ def remove_empty_incoming(folder: Path) -> None:
         pass  # Missing, or a file is still being removed: harmless, never uploaded.
 
 
+def holds_extracted_files(folder: Path) -> bool:
+    """True when *folder* still holds a file got from an archive on QRIScloud.
+
+    Archiving such a folder would build a smaller archive under the same name
+    and replace the full one, so packaged uploads leave it to Synchronise.
+    """
+    return any((folder / record.name).exists() for record in read_extract_records(folder))
+
+
 def record_path(folder: Path) -> Path:
     return folder / RECEIPT_DIR_NAME / EXTRACT_RECORD_NAME
 
 
-def append_extract_records(folder: Path, archive_name: str, members: list[ArchiveMember]) -> None:
+def append_extract_records(
+    folder: Path,
+    archive_name: str,
+    members: list[ArchiveMember],
+    inventory_size: int,
+    inventory_modified_ns: int,
+) -> None:
     """Note files got from *archive_name* (a file name in the same folder on QRIScloud)."""
     if not members:
         return
@@ -361,9 +392,12 @@ def append_extract_records(folder: Path, archive_name: str, members: list[Archiv
     with open(path, "a", encoding="utf-8", newline="\n") as handle:
         if new_file:
             handle.write("# Files got from archives on QRIScloud (QRIS Rsync Manager)\n")
-            handle.write("archive\tfilename\tbytes\tmodified_ns\n")
+            handle.write("archive\tfilename\tbytes\tmodified_ns\tinventory_bytes\tinventory_modified_ns\n")
         for member in members:
-            handle.write(f"{archive_name}\t{local_name(member.name)}\t{member.size}\t{member.modified_ns}\n")
+            handle.write(
+                f"{archive_name}\t{local_name(member.name)}\t{member.size}\t{member.modified_ns}"
+                f"\t{inventory_size}\t{inventory_modified_ns}\n"
+            )
 
 
 def read_extract_records(folder: Path) -> list[ExtractRecord]:
@@ -375,10 +409,10 @@ def read_extract_records(folder: Path) -> list[ExtractRecord]:
     records: list[ExtractRecord] = []
     for line in text.split("\n"):
         parts = line.rstrip("\r").split("\t")
-        if len(parts) != 4 or line.startswith("#") or not parts[2].isdigit():
+        if len(parts) != 6 or line.startswith("#") or not parts[2].isdigit():
             continue
         try:
-            records.append(ExtractRecord(parts[0], parts[1], int(parts[2]), int(parts[3])))
+            records.append(ExtractRecord(parts[0], parts[1], *(int(part) for part in parts[2:])))
         except ValueError:
             continue
     return records

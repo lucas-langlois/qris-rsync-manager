@@ -570,3 +570,36 @@ def test_stop_ends_the_host_wait(monkeypatch, tmp_path: Path) -> None:
     assert delays == [60]
     assert len(seen) == 1
     assert commands == []
+
+
+def test_a_folder_holding_files_got_from_an_archive_is_never_archived_again(monkeypatch, tmp_path: Path) -> None:
+    # Packing the files got from a 200-file archive would replace it under the same name.
+    from app.core.archive_extract import ArchiveMember, append_extract_records
+
+    monkeypatch.setenv("APPDATA", str(tmp_path / "appdata"))
+    plan = _plan(tmp_path)
+    source = tmp_path / "source"
+    append_extract_records(source, "source_jpg.tar", [ArchiveMember("one.jpg", 3, 0)], 90, 0)
+    profile = Profile(name="Q0101", username="user", host="host", rsync_path="rsync.exe")
+    worker = PackagedUploadWorker(profile, plan, "/data/Q0101", dry_run=False)
+    monkeypatch.setattr(worker, "_available_profile", lambda *args, **kwargs: profile)
+    sent: list[bytes] = []
+
+    def run(command, *_args, **_kwargs) -> int:
+        for part in command:
+            if part.startswith("--files-from="):
+                sent.append(Path(part.split("=", 1)[1]).read_bytes())
+        return 0
+
+    monkeypatch.setattr(worker.runner, "run", run)
+    lines: list[str] = []
+    results: list[int] = []
+    worker.output.connect(lines.append)
+    worker.finished.connect(results.append)
+
+    worker.run()
+
+    assert results == [23]
+    assert b"one.jpg" not in b"".join(sent) and b"two.jpg" not in b"".join(sent)
+    log = "".join(lines)
+    assert "holds files got from an archive on QRIScloud" in log and "Use Synchronise" in log

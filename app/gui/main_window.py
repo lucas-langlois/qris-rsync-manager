@@ -145,7 +145,7 @@ from app.core.bunya import BunyaJob, record_job
 from app.gui.recall_jobs import RecallJobsDialog
 from app.gui.tape_status import BunyaSubmitWorker, TapeStatusDialog, TapeStatusWorker
 from app.gui.archive_extract import ArchiveExtractDialog, ArchiveExtractWorker, ArchiveInfoWorker
-from app.core.archive_extract import is_archive_path
+from app.core.archive_extract import holds_extracted_files, is_archive_path
 from app.gui.collection_pane import (
     CollectionPane,
     exclude_collection,
@@ -686,6 +686,14 @@ class PackagedUploadWorker(QObject, TransferRetryMixin):
             # Only the list of archived files is prepared here. Real archives
             # are built and sent batch by batch after the loose files.
             self._changed_folders = []
+            held_back = frozenset(
+                folder.folder for folder in self.plan.folders if holds_extracted_files(folder.folder)
+            )
+            for folder in sorted(held_back):
+                self._emit(
+                    f"Not sent: {folder} holds files got from an archive on QRIScloud. Archiving it here "
+                    "would replace that archive with fewer files. Use Synchronise for this folder.\n"
+                )
             package = prepare_upload_package(
                 self.plan,
                 cancel_event=self._cancelled,
@@ -694,6 +702,7 @@ class PackagedUploadWorker(QObject, TransferRetryMixin):
                 include_source_directory=self.include_source_directory,
                 skip_changed=self._changed_folders,
                 write_loose_list=True,
+                hold_back=held_back,
             )
             if self._cancelled.is_set():
                 code = 130
@@ -708,9 +717,10 @@ class PackagedUploadWorker(QObject, TransferRetryMixin):
             )
             for folder in package.unreadable_folders:
                 self._emit(f"Could not read this folder, so its contents were not sent: {folder}\n")
-            if self._changed_folders:
+            changed_since_scan = [folder for folder in self._changed_folders if folder not in held_back]
+            if changed_since_scan:
                 self._emit(
-                    f"{len(self._changed_folders):,} folder(s) changed since the scan and will be skipped; "
+                    f"{len(changed_since_scan):,} folder(s) changed since the scan and will be skipped; "
                     "they are listed at the end.\n"
                 )
             self._emit(
@@ -925,8 +935,8 @@ class PackagedUploadWorker(QObject, TransferRetryMixin):
                     self._emit(cleanup_error + "\n")
         if skipped:
             self._emit(
-                f"{len(skipped):,} folder(s) were not archived (changed during the upload, or not enough "
-                "temporary space):\n"
+                f"{len(skipped):,} folder(s) were not archived (changed during the upload, not enough "
+                "temporary space, or holding files got from an archive on QRIScloud):\n"
                 + "".join(f"  {folder}\n" for folder in skipped[:20])
                 + "Run Synchronise later to upload them.\n"
             )
@@ -3173,13 +3183,14 @@ class MainWindow(QMainWindow):
         if errors:
             self._show_errors(errors)
             return
+        if self._collection_mode():
+            self._show_errors(["Getting files from an archive is not available in Collection ↔ Collection mode."])
+            return
         destination = self._archive_destination(entry)
         if destination is None:
             self._show_errors(["Choose an existing folder on this computer (left pane) to get the files into."])
             return
-        if entry.on_tape:
-            self._recall_archive(profile, [(entry.path, entry.size, entry.blocks or 0)])
-            return
+        # The archive's own check finds the inventory on tape too, so one recall covers both.
         passphrase = self._get_session_passphrase(profile)
         if passphrase is None:
             return
@@ -3195,7 +3206,9 @@ class MainWindow(QMainWindow):
             dialog = ArchiveExtractDialog(entry.path, worker.members or [], destination, self)
             if dialog.exec() != QDialog.Accepted:
                 return
-            self._start_archive_extract(profile, entry.path, dialog.chosen(), destination, passphrase)
+            self._start_archive_extract(
+                profile, entry.path, dialog.chosen(), destination, passphrase, worker.inventory_version
+            )
 
         self._start_worker(
             ArchiveInfoWorker(profile, entry.path, self.detected_ssh, passphrase=passphrase),
@@ -3203,10 +3216,15 @@ class MainWindow(QMainWindow):
             after_finish=after_info,
         )
 
-    def _start_archive_extract(self, profile: Profile, tar_path: str, members, destination: Path, passphrase: str) -> None:
+    def _start_archive_extract(
+        self, profile: Profile, tar_path: str, members, destination: Path, passphrase: str, inventory_version
+    ) -> None:
         def start(clear_log: bool = True) -> None:
             self._start_worker(
-                ArchiveExtractWorker(profile, tar_path, members, destination, self.detected_ssh, passphrase=passphrase),
+                ArchiveExtractWorker(
+                    profile, tar_path, members, destination, self.detected_ssh,
+                    passphrase=passphrase, inventory_version=inventory_version,
+                ),
                 "Download from archive",
                 refresh_local=True,
                 clear_log=clear_log,

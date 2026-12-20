@@ -6,7 +6,7 @@ import os
 import stat as stat_module
 import tempfile
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import Enum
 from pathlib import Path
 
@@ -17,7 +17,7 @@ from .archive_upload import (
     analyze_upload_tree,
     archive_expectations,
 )
-from .archive_extract import read_extract_records
+from .archive_extract import INVENTORY_SUFFIX, ExtractRecord, read_extract_records
 from .file_scan import CancelSignal, FolderScan
 from .paths import (
     app_data_dir,
@@ -156,8 +156,8 @@ class LocalSyncScan:
     archives: list[ArchiveFolderExpectation]
     plan: UploadArchivePlan | None
     cancelled: bool = False
-    # Files got from archives on QRIScloud: {path: (archive path, bytes, mtime ns)}.
-    extracted: dict[str, tuple[str, int, int]] = field(default_factory=dict)
+    # Files got from archives on QRIScloud: {path: ExtractRecord with folder-relative archive name}.
+    extracted: dict[str, ExtractRecord] = field(default_factory=dict)
 
 
 def scan_local_for_sync(
@@ -172,7 +172,7 @@ def scan_local_for_sync(
     """
     root = Path(local_folder).expanduser().resolve()
     records: dict[str, FileRecord] = {}
-    extracted: dict[str, tuple[str, int, int]] = {}
+    extracted: dict[str, ExtractRecord] = {}
 
     def add_file(snapshot) -> None:
         relative = snapshot.path.relative_to(root).as_posix()
@@ -182,7 +182,7 @@ def scan_local_for_sync(
         relative = folder.relative_to(root).as_posix()
         prefix = "" if relative == "." else f"{relative}/"
         for record in read_extract_records(folder):
-            extracted[prefix + record.name] = (prefix + record.archive_name, record.size, record.modified_ns)
+            extracted[prefix + record.name] = replace(record, archive_name=prefix + record.archive_name)
 
     try:
         plan = analyze_upload_tree(
@@ -438,7 +438,7 @@ def build_sync_plan(
     archives: Iterable[ArchiveFolderExpectation] = (),
     mode: str = MODE_BOTH,
     mtime_tolerance_seconds: float = MTIME_TOLERANCE_SECONDS,
-    extracted: dict[str, tuple[str, int, int]] | None = None,
+    extracted: dict[str, ExtractRecord] | None = None,
 ) -> SyncPlan:
     """Compare two file lists, treating automatic-archive folders as one row each.
 
@@ -453,13 +453,18 @@ def build_sync_plan(
     identical_files = 0
     identical_archives = 0
     from_archive: set[str] = set()
-    for path, (archive_path, size, modified_ns) in (extracted or {}).items():
+    for path, got in (extracted or {}).items():
         record = local.get(path)
+        # The same archive must still be there: its inventory unchanged since the file was got.
+        inventory = remote.get(got.archive_name + INVENTORY_SUFFIX)
         if (
             record is not None
-            and archive_path in remote
-            and record.size == size
-            and abs(record.modified_timestamp - modified_ns / 1_000_000_000) <= mtime_tolerance_seconds
+            and got.archive_name in remote
+            and inventory is not None
+            and inventory.size == got.inventory_size
+            and abs(inventory.modified_timestamp - got.inventory_modified_ns / 1_000_000_000) <= mtime_tolerance_seconds
+            and record.size == got.size
+            and abs(record.modified_timestamp - got.modified_ns / 1_000_000_000) <= mtime_tolerance_seconds
         ):
             from_archive.add(path)
     from_archive_files = 0

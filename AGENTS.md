@@ -178,7 +178,9 @@ Do not add chmod, mirror, or `--delete` behavior. Any new destructive action nee
 - Retry while Windows reports the file busy (`_retry_while_busy`); a new file was held open by something within milliseconds of closing.
 - Check the `.tar` and its inventory for tape (`build_archive_info_command`, `find -printf`) before reading either, and route a stub to the tape recall.
 - Inventory comments are only the lines before the column titles; a member may be named `#1.jpg`.
-- Record every file got in `.qris-receipts/from-archives.tsv`. `build_sync_plan(extracted=...)` skips a recorded, unchanged file while its archive is still on QRIScloud, both as a loose row and as a smaller archive that would replace the full one.
+- Record every file got in `.qris-receipts/from-archives.tsv`. `build_sync_plan(extracted=...)` skips a recorded, unchanged file while its archive is still on QRIScloud, both as a loose row and as a smaller archive that would replace the full one. The record holds the inventory's size and time (`find -printf %T@`), so an archive replaced under the same name no longer counts.
+- `PackagedUploadWorker` holds back (`prepare_upload_package(hold_back=...)`, `holds_extracted_files`) every archive folder that holds such a file: archiving it would replace the full archive under the same name without a question.
+- Check ssh's exit 255 before reporting members as missing, and never try the other host after "Permission denied".
 
 Medici tape recall (`app/core/medici.py`) only requests retrieval. It does not download files.
 

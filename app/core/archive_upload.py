@@ -318,6 +318,7 @@ def prepare_upload_package(
     work_parent: Path | None = None,
     skip_changed: list[Path] | None = None,
     write_loose_list: bool = False,
+    hold_back: frozenset[Path] = frozenset(),
 ) -> UploadPackage:
     """Prepare archive exclusions and, optionally, the TAR payload.
 
@@ -326,6 +327,9 @@ def prepare_upload_package(
 
     *work_parent* is where the temporary folder is made; by default beside the
     upload folder (see ``plan_archive_batches``).
+
+    Folders in *hold_back* are left out like changed ones (appended to
+    *skip_changed*): nothing in them is sent loose or archived.
 
     Without *skip_changed*, any folder that changed since the scan raises.
     With a list, changed folders are appended to it instead and none of their
@@ -372,6 +376,8 @@ def prepare_upload_package(
             for folder_plan in plan.folders:
                 _raise_if_cancelled(cancel_event)
                 try:
+                    if folder_plan.folder in hold_back:
+                        raise RuntimeError("held back")
                     snapshots = _validated_folder_snapshots(plan, folder_plan, cancel_event)
                 except RuntimeError:
                     if skip_changed is None:

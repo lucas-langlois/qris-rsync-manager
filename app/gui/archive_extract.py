@@ -77,6 +77,8 @@ class ArchiveInfoWorker(QObject):
         self.passphrase = passphrase
         self.members: list[ArchiveMember] | None = None
         self.on_tape: list[tuple[str, int, int]] = []
+        # The inventory's (size, modified ns): which version of the archive the files come from.
+        self.inventory_version: tuple[int, int] = (0, 0)
         self.problem = ""
         self._cancelled = threading.Event()
         self._process: subprocess.Popen | None = None
@@ -100,7 +102,10 @@ class ArchiveInfoWorker(QObject):
             profile = profile_with_host(self.profile, host)
             self.output.emit(f"Checking the archive on {host}...\n")
             code, text = self._ssh(build_archive_info_command(profile, self.tar_path, self.ssh_path, not self.passphrase))
-            if code == SSH_CONNECT_FAILURE and not _auth_failed(text):
+            if code != 0 and _auth_failed(text):
+                self.problem = f"QRIScloud refused your SSH key.\n{text.strip()}"
+                return code
+            if code == SSH_CONNECT_FAILURE:
                 self.output.emit(text)
                 continue
             info = parse_archive_info(text)
@@ -114,8 +119,9 @@ class ArchiveInfoWorker(QObject):
                 )
                 return 1
             self.on_tape = [
-                (path, size, blocks) for path, (size, blocks) in info.items() if is_on_tape(size, blocks)
+                (path, size, blocks) for path, (size, blocks, _modified) in info.items() if is_on_tape(size, blocks)
             ]
+            self.inventory_version = (info[inventory][0], info[inventory][2])
             if self.on_tape:
                 self.output.emit("The archive is on tape; it must be recalled before files can be got from it.\n")
                 return 0
@@ -181,10 +187,13 @@ class ArchiveExtractWorker(QObject):
         destination: Path,
         ssh_path: str,
         passphrase: str = "",
+        inventory_version: tuple[int, int] = (0, 0),
     ) -> None:
         super().__init__()
         self.profile = profile
         self.tar_path = tar_path
+        self.inventory_version = inventory_version
+        self._auth_refused = False
         self.archive_name = tar_path.rsplit("/", 1)[-1]
         self.members = list(members)
         self.destination = Path(destination)
@@ -238,7 +247,7 @@ class ArchiveExtractWorker(QObject):
             remaining = [member for member in wanted if not (self.destination / local_name(member.name)).exists()]
             code, done, missing = self._extract(profile_with_host(self.profile, host), remaining, got, total)
             got += done
-            if code in (0, STOPPED) or missing or code != SSH_CONNECT_FAILURE:
+            if code in (0, STOPPED) or missing or code != SSH_CONNECT_FAILURE or self._auth_refused:
                 break
             self._emit(f"The connection to {host} failed; trying the other host.\n")
         remove_empty_incoming(self.destination)
@@ -259,7 +268,7 @@ class ArchiveExtractWorker(QObject):
 
         def flush_records() -> None:
             if pending_records:
-                append_extract_records(self.destination, self.archive_name, pending_records)
+                append_extract_records(self.destination, self.archive_name, pending_records, *self.inventory_version)
                 pending_records.clear()
 
         def on_file(member: ArchiveMember) -> None:
@@ -329,12 +338,16 @@ class ArchiveExtractWorker(QObject):
             flush_records()
         for line in errors:
             self._emit(line + "\n")
+        self._auth_refused = _auth_failed("\n".join(errors))
         if self._cancelled.is_set():
             self._emit("Stopped. Files already got are kept; getting them again skips them.\n")
             return STOPPED, len(written), []
         if stream_error:
             self._emit(stream_error + "\n")
             return (code if code == SSH_CONNECT_FAILURE else 1), len(written), []
+        if code == SSH_CONNECT_FAILURE:
+            # ssh itself failed (refused key, lost network): nothing is known about the archive.
+            return code, len(written), []
         if missing:
             for member in missing[:50]:
                 self._emit(f"Not found in the archive: {member.name}\n")

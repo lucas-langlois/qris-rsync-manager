@@ -12,6 +12,7 @@ from app.core.archive_extract import (
     ArchiveMember,
     ArchiveStreamError,
     ArchiveStreamWriter,
+    ExtractRecord,
     append_extract_records,
     build_archive_info_command,
     build_extract_command,
@@ -74,7 +75,8 @@ def test_an_unusable_inventory_is_refused(text: str) -> None:
 @pytest.mark.parametrize(
     "name, safe",
     [("a.jpg", True), ("-dash.txt", True), ("[x] a.txt", True), ("../a", False), ("sub/a", False),
-     ("sub\\a", False), ("C:a", False), ("..", False), (" . ", False), ("", False)],
+     ("sub\\a", False), ("C:a", False), ("..", False), (" . ", False), ("", False),
+     ("CON", False), ("nul.txt", False), ("com1.jpg", False), ("console.txt", True), ("a.", False), ("a ", False)],
 )
 def test_only_bare_file_names_are_written(name: str, safe: bool) -> None:
     assert is_safe_member_name(name) is safe
@@ -98,10 +100,11 @@ def test_commands_refuse_other_paths(path: str) -> None:
 
 def test_archive_info_is_read_without_opening_the_files() -> None:
     remote = build_archive_info_command(PROFILE, TAR, ssh_path="ssh")[-1]
-    assert remote.startswith("find ") and "-printf '%s\\t%b\\t%p\\n'" in remote
+    assert remote.startswith("find ") and "-printf '%s\\t%b\\t%T@\\t%p\\n'" in remote
     assert "cat" not in remote and "tar" not in remote.split("-printf")[1]
-    info = parse_archive_info(f"6291456\t12288\t{TAR}\n3373\t1\t{TAR}.inventory.txt\n")
-    assert info[TAR] == (6291456, 12288)
+    info = parse_archive_info(f"6291456\t12288\t1797758154.5\t{TAR}\n3373\t1\t1797758154.0000000000\t{TAR}.inventory.txt\n")
+    assert info[TAR] == (6291456, 12288, 1797758154 * NS + 500_000_000)
+    assert info[TAR + ".inventory.txt"] == (3373, 1, 1797758154 * NS)
 
 
 def test_tar_mtime_is_parsed_without_a_float() -> None:
@@ -189,8 +192,9 @@ def test_extracted_files_are_not_sent_back_while_their_archive_is_on_qriscloud()
         "raw/raw_jpg.tar.inventory.txt": _record("raw/raw_jpg.tar.inventory.txt", 90, 100),
     }
     extracted = {
-        "raw/a.jpg": ("raw/raw_jpg.tar", 5, 100 * NS),
-        "raw/b.jpg": ("raw/raw_jpg.tar", 7, 200 * NS),  # Edited since: sent as a new file.
+        "raw/a.jpg": ExtractRecord("raw/raw_jpg.tar", "a.jpg", 5, 100 * NS, 90, 100 * NS),
+        # Edited since: sent as a new file.
+        "raw/b.jpg": ExtractRecord("raw/raw_jpg.tar", "b.jpg", 7, 200 * NS, 90, 100 * NS),
     }
     plan = build_sync_plan(local, remote, mode=MODE_BOTH, extracted=extracted)
     rows = {item.path: item for item in plan.items}
@@ -200,6 +204,10 @@ def test_extracted_files_are_not_sent_back_while_their_archive_is_on_qriscloud()
     # Once the archive is gone from QRIScloud, the file is the only copy: send it.
     plan = build_sync_plan(local, {}, mode=MODE_BOTH, extracted=extracted)
     assert {item.path for item in plan.items} == {"raw/a.jpg", "raw/b.jpg"}
+    # An archive replaced under the same name is not the one the file came from.
+    replaced = dict(remote, **{"raw/raw_jpg.tar.inventory.txt": _record("raw/raw_jpg.tar.inventory.txt", 60, 500)})
+    plan = build_sync_plan(local, replaced, mode=MODE_BOTH, extracted=extracted)
+    assert plan.from_archive_files == 0 and "raw/a.jpg" in {item.path for item in plan.items}
 
 
 def test_many_extracted_files_are_not_packed_into_a_smaller_archive(tmp_path) -> None:
@@ -212,11 +220,13 @@ def test_many_extracted_files_are_not_packed_into_a_smaller_archive(tmp_path) ->
         stamp = 1797758154 * NS
         os.utime(path, ns=(stamp, stamp))
         members.append(ArchiveMember(path.name, 10, stamp))
-    append_extract_records(folder, "raw_jpg.tar", members[:30])
-    append_extract_records(folder, "raw_jpg.tar", members[30:])
+    append_extract_records(folder, "raw_jpg.tar", members[:30], 99_999, 100 * NS)
+    append_extract_records(folder, "raw_jpg.tar", members[30:], 99_999, 100 * NS)
     assert len(read_extract_records(folder)) == 60
     scan = scan_local_for_sync(tmp_path)
-    assert scan.extracted["raw/p00.jpg"] == ("raw/raw_jpg.tar", 10, 1797758154 * NS)
+    assert scan.extracted["raw/p00.jpg"] == ExtractRecord(
+        "raw/raw_jpg.tar", "p00.jpg", 10, 1797758154 * NS, 99_999, 100 * NS
+    )
     remote = {
         "raw/raw_jpg.tar": _record("raw/raw_jpg.tar", 10_000_000, 100),
         "raw/raw_jpg.tar.inventory.txt": _record("raw/raw_jpg.tar.inventory.txt", 99_999, 100),
@@ -344,12 +354,14 @@ def test_the_archive_goes_into_the_matching_local_subfolder(monkeypatch, tmp_pat
     worker, label, kwargs = started[-1]
     assert label == "Read archive list" and worker.tar_path == TAR
     worker.members = _members(("a.jpg", 2))
+    worker.inventory_version = (90, 5 * NS)
     monkeypatch.setattr(ArchiveExtractDialog, "exec", lambda self: (self._tick(True, False), QDialog.Accepted)[1])
     kwargs["after_finish"](worker, 0)
     worker, label, kwargs = started[-1]
     assert isinstance(worker, ArchiveExtractWorker) and label == "Download from archive"
     assert worker.destination == tmp_path / "Raw imagery" and [m.name for m in worker.members] == ["a.jpg"]
     assert kwargs["show_result"] and kwargs["run_again"] is not None
+    assert worker.inventory_version == (90, 5 * NS)
 
 
 def test_an_archive_on_tape_offers_a_recall_instead(monkeypatch, tmp_path) -> None:
@@ -359,7 +371,13 @@ def test_an_archive_on_tape_offers_a_recall_instead(monkeypatch, tmp_path) -> No
     recalled: list = []
     monkeypatch.setattr(window, "_recall_archive", lambda _profile, files: recalled.append(files))
     window._get_from_archive()
-    assert started == [] and recalled == [[(TAR, 9_000_000, 1)]]
+    # The check runs first in every case, so an inventory on tape joins the same recall.
+    worker, label, kwargs = started[-1]
+    assert label == "Read archive list"
+    worker.on_tape = [(TAR, 9_000_000, 1), (TAR + ".inventory.txt", 90_000, 1)]
+    kwargs["after_finish"](worker, 0)
+    assert recalled == [[(TAR, 9_000_000, 1), (TAR + ".inventory.txt", 90_000, 1)]]
+    assert len(started) == 1
 
 
 def test_only_a_single_tar_opens_and_stop_reaches_the_worker(monkeypatch, tmp_path) -> None:
@@ -371,3 +389,65 @@ def test_only_a_single_tar_opens_and_stop_reaches_the_worker(monkeypatch, tmp_pa
     window._cancel_current()
     assert worker._cancelled.is_set()
     window.current_worker = None
+
+
+def test_a_refused_key_is_not_tried_on_the_other_host(monkeypatch, tmp_path) -> None:
+    calls: list[int] = []
+
+    def popen(*_a, **_k):
+        calls.append(1)
+        return _FakeProcess(b"", b"user@ssh1: Permission denied (publickey).\n", code=255)
+
+    monkeypatch.setattr(gui_extract.subprocess, "Popen", popen)
+    worker = ArchiveExtractWorker(PROFILE, TAR, _members(("a.jpg", 2)), tmp_path, ssh_path="ssh")
+    codes: list[int] = []
+    worker.finished.connect(codes.append)
+    worker.run()
+    assert codes == [255] and len(calls) == 1
+
+
+def test_a_name_that_appears_during_the_run_is_kept_with_a_clear_message(tmp_path) -> None:
+    writer = ArchiveStreamWriter(tmp_path, _members(("a.jpg", 2)))
+    (tmp_path / "a.jpg").write_bytes(b"mine")
+    with pytest.raises(ArchiveStreamError, match="already here"):
+        writer.feed(frame("a.jpg", b"ok"))
+    assert (tmp_path / "a.jpg").read_bytes() == b"mine"
+
+
+MSYS_BASH = Path(r"C:\msys64\usr\bin\bash.exe")
+
+
+@pytest.mark.skipif(not MSYS_BASH.exists(), reason="MSYS2 is not installed")
+def test_the_remote_command_works_with_real_gnu_tar(tmp_path) -> None:
+    import subprocess
+    import tarfile
+
+    from app.core.paths import windows_path_to_msys
+
+    source = tmp_path / "source"
+    source.mkdir()
+    names = ["-dash.txt", "[x] a.txt", "#1 $x.txt", "it's.txt", "café 日本.txt", "skip.txt", "empty.txt"]
+    for index, name in enumerate(names):
+        (source / name).write_bytes(os.urandom(index * 1000))
+    archive = tmp_path / "raw_txt.tar"
+    with tarfile.open(archive, "w", format=tarfile.PAX_FORMAT) as tar:
+        for name in names:
+            tar.add(source / name, arcname=name)
+    remote = build_extract_command(PROFILE, TAR, ssh_path="ssh")[-1]
+    quoted = "'/data/Q0101/survey/Raw imagery/Raw imagery_jpg.tar'"
+    assert quoted in remote
+    remote = remote.replace(quoted, "'" + windows_path_to_msys(archive) + "'")
+    wanted = [ArchiveMember(name, (source / name).stat().st_size, 0) for name in names if name != "skip.txt"]
+    result = subprocess.run(
+        [str(MSYS_BASH), "-c", remote], input=b"".join(m.name.encode() + b"\0" for m in wanted),
+        capture_output=True, timeout=60,
+    )
+    assert result.returncode == 0, result.stderr
+    out = tmp_path / "out"
+    writer = ArchiveStreamWriter(out, wanted)
+    writer.feed(result.stdout)
+    assert writer.finish() == []
+    for member in wanted:
+        assert (out / member.name).read_bytes() == (source / member.name).read_bytes()
+        assert abs((out / member.name).stat().st_mtime - (source / member.name).stat().st_mtime) < 1
+    assert not (out / "skip.txt").exists()

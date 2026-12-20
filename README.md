@@ -598,10 +598,16 @@ QRIScloud, with their original modified times. Details:
 - Files are written to `.qris-receipts\incoming` first and moved into place
   only when complete.
 - The app notes each file in `.qris-receipts\from-archives.tsv` in that
-  folder. While the file is unchanged and its archive is still on QRIScloud,
-  Synchronise counts it ("got from an archive on QRIScloud, not sent back")
-  instead of uploading a loose copy or offering to replace the full archive
-  with a smaller one. Once you edit the file, it is sent like any new file.
+  folder, with the version of the archive it came from. While the file is
+  unchanged and that same archive is still on QRIScloud, Synchronise counts it
+  ("got from an archive on QRIScloud, not sent back") instead of uploading a
+  loose copy or offering to replace the full archive with a smaller one.
+- An edited file is sent like any new file in a folder of 50 such files or
+  fewer. In a bigger folder, Synchronise shows the folder as **? Check**,
+  because sending it would replace the full archive with the files here; to
+  send just the edited file, use **Upload selected files**.
+- **Upload folder** never archives a folder that holds files got from an
+  archive. It skips that folder, says so, and points to Synchronise.
 - About 200 files a second come out of an archive (one small shell per file on
   QRIScloud), so unpacking 150,000 files takes about 12 minutes.
 
