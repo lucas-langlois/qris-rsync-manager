@@ -3056,12 +3056,15 @@ class MainWindow(QMainWindow):
                     self.remote_status_label.setText("Remote listing cancelled.")
                     return
                 self.remote_status_label.setText("Remote listing failed.")
-                self._set_connected(False)
+                if listing_login_failed(error):
+                    # A missing or unreadable folder is not a failed login.
+                    self._set_connected(False)
                 self._forget_passphrase_if_rejected(error)
                 if request_id == self._quiet_remote_request_id:
                     self.remote_status_label.setText("Could not open the QRIScloud folder. Click Load to try again.")
                     self._append_log(f"Opening the QRIScloud folder at start failed:\n{error}\n")
                     return
+                self._append_log(f"Opening {worker.cache_path} on QRIScloud failed:\n{error}\n")
                 QMessageBox.warning(self, "Remote listing failed", error)
                 return
             remote_entries = list(entries)
@@ -5109,8 +5112,26 @@ PRIMARY_BUTTON_STYLE = (
     " padding: 5px 12px; font-weight: 600; }"
     "QPushButton:hover { background: #0d33b8; }"
     "QPushButton:pressed { background: #0a2890; }"
-    "QPushButton:disabled { background: #c9d3f5; border-color: #c9d3f5; color: #f4f6ff; }"
+    "QPushButton:focus { border: 2px solid #ff9f1c; }"
+    "QPushButton:disabled { background: #dfe5f7; border-color: #b8c3e6; color: #3d4a73; }"
 )
+
+# Errors that mean ssh never got logged in, as opposed to a folder problem after login.
+LOGIN_FAILURE_MARKERS = (
+    "timed out",
+    "could not resolve hostname",
+    "connection refused",
+    "connection closed",
+    "connection reset",
+    "no route to host",
+    "network is unreachable",
+    "host key verification failed",
+)
+
+
+def listing_login_failed(error: str) -> bool:
+    lowered = error.lower()
+    return ssh_key_was_rejected(error) or any(marker in lowered for marker in LOGIN_FAILURE_MARKERS)
 
 
 def connection_status_html(connected: bool | None, profile: Profile) -> str:
@@ -5120,9 +5141,9 @@ def connection_status_html(connected: bool | None, profile: Profile) -> str:
     elif connected is None:
         colour, text = "#6b7280", "Not connected yet. Test SSH or open a QRIScloud folder."
     elif connected:
-        colour, text = "#0b6b3a", f"Connected to QRIScloud as {profile.username}."
+        colour, text = "#0b6b3a", f"Last login to QRIScloud worked, as {profile.username}."
     else:
-        colour, text = "#b3261e", "Could not connect. Show details (log) says why."
+        colour, text = "#b3261e", "Last login to QRIScloud failed. Show details (log) says why."
     return f'<span style="color:{colour}">●</span> {html_escape(text)}'
 
 

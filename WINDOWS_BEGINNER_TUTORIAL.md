@@ -234,7 +234,7 @@ Setup has already tested the login and loaded your collection. Use this step to 
 
 1. Select your profile and click **Test SSH**, at the right of the Profile box.
 2. If you chose a key passphrase in step 5, the app asks for it. This is not your QSAC. The app keeps it only for the current session, so it asks again the next time you open the app. A key without a passphrase is never asked for one.
-3. A green line under the progress bar should say **SSH test passed: QRIScloud accepted your key.** If it is red, read what it says; the details (log) open by themselves when they hold the reason. The line under the profile also turns green: **Connected to QRIScloud as** your username. It shows the result of the last login, from **Test SSH** or from opening a QRIScloud folder.
+3. A green line under the progress bar should say **SSH test passed: QRIScloud accepted your key.** If it is red, read what it says; the details (log) open by themselves when they hold the reason. The line under the profile also turns green: **Last login to QRIScloud worked**, with your username. It shows the result of the last login, from **Test SSH** or from opening a QRIScloud folder.
 4. In the **QRIScloud** panel, check that **Path** is `/data/` plus your actual collection ID. Click **Load**.
 
 **Expected result:** the QRIScloud table shows items in your collection, or an empty listing if the collection is empty. A successful SSH test confirms login, but loading the collection is the separate check that your account can access its path.

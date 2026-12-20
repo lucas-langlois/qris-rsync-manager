@@ -5,7 +5,7 @@ from PySide6.QtWidgets import QApplication
 from app.core.paths import short_folder_name
 from app.core.profiles import Profile
 from app.core.remote_dirs import RemoteEntry
-from app.gui.main_window import MainWindow, connection_status_html
+from app.gui.main_window import MainWindow, connection_status_html, listing_login_failed
 
 
 def _window(monkeypatch, tmp_path) -> MainWindow:
@@ -26,8 +26,8 @@ def test_short_folder_names_for_button_labels() -> None:
 def test_the_connection_line_follows_the_last_login() -> None:
     profile = Profile(name="p", username="u<b>")
     assert "Not connected yet" in connection_status_html(None, profile)
-    assert "Connected to QRIScloud as u&lt;b&gt;" in connection_status_html(True, profile)
-    assert "Could not connect" in connection_status_html(False, profile)
+    assert "Last login to QRIScloud worked, as u&lt;b&gt;" in connection_status_html(True, profile)
+    assert "Last login to QRIScloud failed" in connection_status_html(False, profile)
     assert "no QRIScloud username" in connection_status_html(True, Profile(name="p", username=""))
 
 
@@ -71,3 +71,11 @@ def test_a_listing_or_ssh_test_updates_the_connection_line(monkeypatch, tmp_path
     window._profile_changed()
     assert window._connected is None
     window.close()
+
+
+def test_only_login_and_network_errors_count_as_a_failed_login() -> None:
+    assert listing_login_failed("ssh1.qriscloud.org.au: Permission denied (publickey).")
+    assert listing_login_failed("ssh1: ssh: connect to host ssh1 port 22: Connection timed out")
+    assert listing_login_failed("ssh1: remote listing timed out after 60 seconds.")
+    assert not listing_login_failed("ssh1: find: '/data/Q0101/nope': No such file or directory")
+    assert not listing_login_failed("ssh1: find: '/data/Q0101/x': Permission denied")
