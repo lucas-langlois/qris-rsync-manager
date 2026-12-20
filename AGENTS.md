@@ -173,7 +173,7 @@ Do not add chmod, mirror, or `--delete` behavior. Any new destructive action nee
 
 Medici tape recall (`app/core/medici.py`) only requests retrieval. It does not download files.
 
-**Check tape status** (`build_tape_status_command`, `app/gui/tape_status.py`) must stay read-only: it lists size and allocated blocks with `find -printf` and never opens file data, because reading a file on tape starts a recall. A file over 4 KB that uses less than half its size on disk is on tape: tape stubs use 0-1 blocks (checked live on /data/Q5722, a 7.7 MB photo on tape used 1 block). Files of 4 KB or less are always counted as on disk, because GPFS keeps them in the inode. The rule is `is_on_tape` in `app/core/remote_dirs.py`; remote listings include `%b` so panes mark files on tape (`RemoteEntry.on_tape`, `TAPE_COLOUR`). Real downloads from `_start_resolved_rsync` first run `TapeStatusWorker` (`_check_tape_before_download`); a failed check never blocks the download, Stop does. Synchronise downloads are not checked yet.
+**Check tape status** (`build_tape_status_command`, `app/gui/tape_status.py`) must stay read-only: it lists size and allocated blocks with `find -printf` and never opens file data, because reading a file on tape starts a recall. A file over 4 KB that uses less than half its size on disk is on tape: tape stubs use 0-1 blocks (checked live on /data/Q5722, a 7.7 MB photo on tape used 1 block). Files of 4 KB or less are always counted as on disk, because GPFS keeps them in the inode. The rule is `is_on_tape` in `app/core/remote_dirs.py`; remote listings include `%b` so panes mark files on tape (`RemoteEntry.on_tape`, `TAPE_COLOUR`). Real downloads from `_start_resolved_rsync` first run `TapeStatusWorker` (`_check_tape_before_download`); a failed check never blocks the download, Stop does. Synchronise downloads are not checked separately: the Synchronise window already shows which ticked downloads are on tape.
 
 Large recalls go to Bunya as a Slurm job (`write_bunya_recall_job`), because RCC requires recalls to run on a compute node, not a login node, with at most 4 concurrent recalls. The app writes the script and an explicit file list (recall_medici does not recurse reliably) with Unix line endings. **Submit to Bunya** (`app/core/bunya.py`, `BunyaSubmitWorker`) sends both over one SSH login and runs `sbatch`; nothing else runs on Bunya. Bunya needs key + MFA, so that connection uses `build_interactive_askpass_environment`: ssh runs the app itself with `--askpass` (`app/gui/askpass_prompt.py`), which shows the prompt and returns the answer on stdout. Never store or log MFA codes, and keep `NumberOfPasswordPrompts=1` so a wrong code cannot trigger repeated MFA pushes.
 
@@ -186,6 +186,9 @@ For sync selection, compare:
 - modified timestamp
 
 The Synchronise window (`app/gui/sync_dialog.py`, rules in `build_sync_plan` in `app/core/sync_compare.py`):
+
+- It is the main way to move files: **Send to QRIScloud…**, **Get from QRIScloud…** and **Synchronise both ways…** (`_sync_buttons`) open it with `MODE_UPLOAD`, `MODE_DOWNLOAD` or `MODE_BOTH` preset (`_sync_mode`, kept on Compare again). The expert buttons under the panes stay.
+- The remote manifest includes `%b`, so `FileRecord.on_tape` marks downloads on tape (status note, warning, **Untick downloads on tape**) without another login.
 
 - Never deletes. One-sided rows can only be copied across or skipped.
 - Defaults: the newer copy wins; conflicts (same time, different size) and archives that exist only on QRIScloud start unticked.

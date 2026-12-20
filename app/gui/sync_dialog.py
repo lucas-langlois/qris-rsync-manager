@@ -185,7 +185,7 @@ class SyncTableModel(QAbstractTableModel):
             arrow = "→ Upload" if item.direction == UPLOAD else "← Download"
             return arrow if item.checked else f"({arrow.split()[1].lower()} – skipped)"
         if column == COL_STATUS:
-            return item.status.value
+            return item.status.value + (" · on tape" if item.remote and item.remote.on_tape else "")
         return ""
 
     def _sort_value(self, item: SyncItem, column: int):
@@ -290,6 +290,7 @@ class SynchronizeDialog(QDialog):
         *,
         suggested_remote_path: str | None = None,
         confirm=None,
+        mode: str = MODE_BOTH,
     ) -> None:
         super().__init__(parent)
         self.plan = plan
@@ -355,6 +356,12 @@ class SynchronizeDialog(QDialog):
         layout.addLayout(self._button_row())
 
         self.model.changed.connect(self._update_summary)
+        if mode != MODE_BOTH:
+            # Opened from Send to / Get from QRIScloud: preset the direction.
+            for button in self.mode_buttons.buttons():
+                if button.property("mode") == mode:
+                    button.setChecked(True)
+            self.model.reset_to_mode(mode)
         self._update_summary()
 
     # --- layout -------------------------------------------------------------
@@ -454,8 +461,22 @@ class SynchronizeDialog(QDialog):
         untick_all.clicked.connect(lambda: self._bulk(checked=False, all_rows=True))
         row.addWidget(tick_all)
         row.addWidget(untick_all)
+        row.addSpacing(20)
+        self.skip_tape_button = QPushButton("Untick downloads on tape")
+        self.skip_tape_button.setToolTip("Leave out the files that would wait for a tape recall.")
+        self.skip_tape_button.clicked.connect(self._untick_tape_downloads)
+        row.addWidget(self.skip_tape_button)
         row.addStretch()
         return row
+
+    def tape_downloads(self) -> list[SyncItem]:
+        """Ticked downloads whose QRIScloud copy is on tape."""
+        return [item for item in self.plan.chosen(DOWNLOAD) if item.remote is not None and item.remote.on_tape]
+
+    def _untick_tape_downloads(self) -> None:
+        tape = {id(item) for item in self.tape_downloads()}
+        rows = [row for row, item in enumerate(self.plan.items) if id(item) in tape]
+        self.model.update_rows(rows, checked=False)
 
     def _legend(self) -> QLabel:
         def chip(colour: QColor, text: str) -> str:
@@ -550,6 +571,14 @@ class SynchronizeDialog(QDialog):
             warnings.append(f"⚠ {len(newer):,} ticked file(s) will replace a newer copy.")
         if conflicts:
             warnings.append(f"⚠ {conflicts:,} ticked file(s) differ in size but have the same time.")
+        tape = self.tape_downloads()
+        if tape:
+            warnings.append(
+                f"🧊 {len(tape):,} ticked download(s) are on tape ({format_bytes(sum(item.remote.size for item in tape))}). "
+                "Each waits for a tape recall, which can take hours. Untick them, or recall them first "
+                "(Tape status and recall)."
+            )
+        self.skip_tape_button.setVisible(bool(tape))
         self.warning_label.setText("  ".join(warnings))
         self.warning_label.setVisible(bool(warnings))
         self.sync_button.setEnabled(up_count + down_count > 0)
@@ -578,6 +607,9 @@ class SynchronizeDialog(QDialog):
             replaced = sum(1 for item in downloads if item.replaces_existing)
             if replaced:
                 lines.append(f"    {replaced:,} existing file(s) on this computer will be replaced.")
+            tape = self.tape_downloads()
+            if tape:
+                lines.append(f"    {len(tape):,} of them are on tape and wait for a recall (can take hours).")
         newer = sum(1 for item in (*uploads, *downloads) if item.replaces_newer)
         if newer:
             lines.append(f"\n⚠ {newer:,} of the replaced file(s) are newer than the copy replacing them.")

@@ -45,7 +45,7 @@ def summarize_result(label: str, code: int, output: str) -> ResultSummary:
     # Only the last lines: an earlier, retried failure must not decide the message.
     lowered = output[-3000:].lower()
     label_lower = label.lower()
-    dry = "dry run" in label_lower or "compare" in label_lower
+    dry = "dry run" in label_lower or "compare" in label_lower or "preview" in label_lower
     several_phases = "packaged" in label_lower or "synchronise" in label_lower
     # Packaged uploads build archives again on a rerun, so Synchronise (which
     # skips what is already there) is the way to finish them.

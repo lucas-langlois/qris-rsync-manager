@@ -279,7 +279,7 @@ Use a practice folder containing only a harmless text file. Do not start with yo
 4. In Local, click **Browse** and choose `QRIS practice upload`. You should see only `hello-qris.txt`.
 5. In Remote, open the collection folder where you have permission to put this practice upload. Ask the collection owner if you are unsure. Keep that destination open; do not create a remote folder with the practice name first.
 6. Set **Transfer scope** to **Current folder**.
-7. Click **Compare upload folder**. Some screens/help text call this **Compare upload**.
+7. Click **Preview upload**.
 8. Read the confirmation. Check the source, destination, and the **Dry run / compare** mode. Click **Yes** only when those are right.
 9. Wait for the comparison to finish. Its details (log) open by themselves. They should identify your practice folder/file as something that would be copied.
 
@@ -312,7 +312,7 @@ Keep the uploaded practice folder open in Remote. Download into a fresh local fo
 2. In Local, click **Browse** and choose that new empty folder.
 3. In Remote, check that you are **inside** `QRIS practice upload`, and can see `hello-qris.txt`. Do not leave the whole collection open for this download.
 4. Set **Transfer scope** to **Current folder**.
-5. Click **Compare download folder**. Review the source and destination, confirm the dry run, then read the details (log) that open when it finishes. They should propose downloading the one test file.
+5. Click **Preview download**. Review the source and destination, confirm the dry run, then read the details (log) that open when it finishes. They should propose downloading the one test file.
 6. After a successful comparison, click **Download folder**. Check the confirmation and click **Yes**.
 7. Wait for exit code **0**. Click Local **Refresh**. Open the download folder in File Explorer and double-click `hello-qris.txt`.
 
@@ -350,7 +350,17 @@ For one-file downloads, select **Selected items**, highlight a remote file, then
 
 ## 11. Before uploading a real dataset
 
-Use **Compare upload folder**, read the confirmation, and check the expected folder destination before every new dataset. Keep source files unchanged during scanning, packaging, and transfer.
+Use **Preview upload**, read the confirmation, and check the expected folder destination before every new dataset. Keep source files unchanged during scanning, packaging, and transfer.
+
+### Everyday transfers: Send and Get
+
+Once a dataset is on QRIScloud, the three **Synchronise** buttons at the bottom right are the quickest way to keep it up to date. Each compares the open local folder with the open QRIScloud folder, then shows only the differences, ready to start:
+
+- **Send to QRIScloud…** ticks what is new or changed on this computer.
+- **Get from QRIScloud…** ticks what is new or changed on QRIScloud. Files on tape are marked, and **Untick downloads on tape** leaves them out.
+- **Synchronise both ways…** ticks both; the newer copy wins.
+
+Nothing is ever deleted on either side. You can change any row before clicking **Synchronise**.
 
 ### Automatic packaging for folders of many files
 
@@ -369,7 +379,7 @@ In a qualifying folder, every file of the qualifying type goes into one archive,
 
 The comparison reports planned archives without building the large TAR files. It compares the loose files, then describes the archive payload the real upload will create. A real packaged upload refreshes generated archives and inventories; it is not necessarily a quick upload of only the changed file.
 
-Successful or cancelled operations remove the temporary files. If a batch still fails after the automatic retries, that batch's temporary archives are deleted as well; earlier batches are already on QRIScloud, and **Synchronise…** sends the rest later. If someone changes files in a folder during the upload, that folder is skipped and listed in the Log, and the rest carries on: run **Synchronise…** later to send it. Do not remove it while an operation is active. Existing loose copies on QRIScloud are not automatically deleted when you later upload an archive.
+Successful or cancelled operations remove the temporary files. If a batch still fails after the automatic retries, that batch's temporary archives are deleted as well; earlier batches are already on QRIScloud, and **Send to QRIScloud…** sends the rest later. If someone changes files in a folder during the upload, that folder is skipped and listed in the Log, and the rest carries on: run **Send to QRIScloud…** later to send it. Do not remove it while an operation is active. Existing loose copies on QRIScloud are not automatically deleted when you later upload an archive.
 
 Selecting individual local files uploads those selected files without automatic packaging. That is useful when you intentionally need a few separate files, but does not solve storage file-count limits for a large dataset.
 
@@ -462,8 +472,8 @@ Start with the coloured line under the progress bar: it says what happened and h
 | Server key changed / host identification warning | Stop and ask IT or QRIScloud to verify the change. Do not erase trust files or disable the check to make it go away. |
 | Transfer button is disabled | Wait for the active operation to finish. For **Selected items**, select supported items in the correct pane. |
 | Files appear in the wrong folder | Check both Path boxes and the upload/download examples in step 10 before repeating the transfer. |
-| Log says an archive was skipped for lack of space | Archives are built on the source drive, one at a time, and parts can be up to 50 GB. Free some space on that drive, then run **Synchronise…** to send what was skipped. |
-| Backing up a large shared workspace | Upload one top-level folder at a time. To resume or refresh it later, use **Synchronise…**, which skips archives already up to date. |
+| Log says an archive was skipped for lack of space | Archives are built on the source drive, one at a time, and parts can be up to 50 GB. Free some space on that drive, then run **Send to QRIScloud…** to send what was skipped. |
+| Backing up a large shared workspace | Upload one top-level folder at a time. To resume or refresh it later, use **Send to QRIScloud…**, which skips archives already up to date. |
 | Upload reports quota or too many files | Contact the collection owner/support. Group suitable files into archives; do not delete shared files to make room without agreement. |
 | Log warns that the receipt could not be saved or uploaded | The transfer itself still completed. Check that you can write to the local folder. Any copy reported as saved is still valid. |
 | Download waits a long time or reports I/O errors | Some data may need retrieval from tape. Files on tape show in blue-grey, typed **File on tape**, and the app offers to recall them when you start a download. Select the files or folder, then choose **Tape status and recall → Check tape status…** under the QRIScloud pane. It shows what is on tape and offers to recall it; recalling does not download. Contact support for persistent delays. |

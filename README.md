@@ -180,9 +180,9 @@ See the official [QRISdata collection guide](https://www.qriscloud.org.au/suppor
 5. Browse the remote folder in the right pane. It is listed when the app opens;
    click **Load** to list another path.
 6. Choose **Current folder** or **Selected items** under **Transfer scope**.
-7. Use **Compare upload** before uploading.
+7. Use **Preview upload** before uploading.
 8. Use **Upload folder** or **Upload selected items** to transfer data without deleting destination files.
-9. Use **Compare download** before downloading.
+9. Use **Preview download** before downloading.
 10. Use **Download folder** or **Download selected files** to transfer data into the displayed local folder.
 
 Each profile remembers the local and QRIScloud folders you last had open
@@ -276,7 +276,7 @@ or create and register a new key there (see the beginner guide).
 
 ## Automatic Archives
 
-When **Upload folder** or **Compare upload folder** scans a directory tree, each
+When **Upload folder** or **Preview upload** scans a directory tree, each
 folder is checked independently. A folder is automatically packaged when more
 than 50 of the regular files directly inside it share one file type, for
 example 704 `.png` tiles or 300 `.csv` files. Case is ignored, and `.jpg/.jpeg`,
@@ -295,7 +295,7 @@ files stay outside the TAR and are uploaded normally. Each TAR has a UTF-8
 `.inventory.txt` file listing its filenames, sizes, and modification times.
 
 Archives uploaded before v1.3.3 are named after the folder only (`survey.tar`).
-**Synchronise…** still recognises those: an up-to-date one is not sent again
+Synchronise still recognises those: an up-to-date one is not sent again
 under the new name.
 
 When an archive would exceed 50 GB, it is split into numbered parts such as
@@ -320,22 +320,22 @@ built, so a multi-TB backup needs little temporary space.
 - **Free space for colleagues.** 5 GB is always left free on that drive. An
   archive part too big for the free space (parts can be up to 50 GB) is skipped
   and listed in the log, and the rest carries on. Free some space and run
-  **Synchronise…** later to send it.
+  **Send to QRIScloud…** later to send it.
 - **Folders that change.** If someone changes files in a folder while the upload
   runs, that folder's archive is skipped and listed in the log, and the rest
-  carries on. The upload then ends with rsync code 23. Run **Synchronise…**
+  carries on. The upload then ends with rsync code 23. Run **Send to QRIScloud…**
   later to send what was skipped.
 - **Loose files on a share in use.** rsync code 24 (files vanished during the
   transfer) and 23 (some files could not be read) in the loose-file phase are
   reported, but the archives are still uploaded.
 - **A failed batch.** If a batch still fails after the automatic retries, its
   temporary archives are deleted too, so no hidden copy fills the drive.
-  Earlier batches are already on QRIScloud; run **Synchronise…** later and it
+  Earlier batches are already on QRIScloud; run **Send to QRIScloud…** later and it
   builds and sends what is missing.
 - **Receipts.** Each batch's archives are checksummed for the receipt just
   before they are deleted.
 
-**Compare upload folder** does not build the potentially very large TAR files.
+**Preview upload** does not build the potentially very large TAR files.
 It compares the non-archived files and reports every planned TAR and inventory
 as a payload that the real upload will create. During a real upload, archived
 originals are excluded from the loose-file phase, each folder is checked again
@@ -353,7 +353,7 @@ For a backup of a whole shared workspace (hundreds of thousands of files, TBs):
 
 - Upload one top-level folder at a time. Runs are shorter, and a problem in one
   folder does not hold up the rest.
-- To resume or refresh a backup later, use **Synchronise…**. It skips archives
+- To resume or refresh a backup later, use **Send to QRIScloud…**. It skips archives
   that are already up to date on QRIScloud. **Upload** rebuilds and resends
   every archive.
 - Auto-archiving suits finished folders full of small files. A change to any
@@ -507,8 +507,14 @@ fall back between the two QRIScloud SSH hosts.
 
 ## Synchronise
 
-Click **Synchronise…** to compare the current local folder with the current
-QRIScloud folder side by side, like WinSCP's synchronise view. The app reads
+The three **Synchronise** buttons at the bottom right are the main way to move
+files. **Send to QRIScloud…** opens the window with only uploads ticked,
+**Get from QRIScloud…** with only downloads ticked, and **Synchronise both
+ways…** with both. Each compares the current local folder with the current
+QRIScloud folder side by side, like WinSCP's synchronise view. Downloads of
+files on tape are marked "on tape", with a warning and an **Untick downloads on
+tape** button; the remote listing includes block counts, so this costs no
+extra login. The app reads
 both folders (name, size and modified time), then opens a window listing only
 the differences:
 
@@ -556,7 +562,7 @@ Notes:
 
 - Empty folders are not included.
 - Very large QRIScloud folders can take a while to list. Use **Stop** to cancel.
-- **Compare upload** and **Compare download** still run an rsync dry run and
+- **Preview upload** and **Preview download** still run an rsync dry run and
   show its output in the log.
 
 ## Long transfers
