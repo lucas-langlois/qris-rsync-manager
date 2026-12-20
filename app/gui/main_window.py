@@ -64,6 +64,7 @@ from app.core.archive_upload import (
     split_batch_by_folder,
     subset_upload_plan,
 )
+from app.core.first_setup import detect_ssh_keygen, passphrase_opens_key
 from app.core.last_folders import load_last_folders, save_last_folders, start_remote_path
 from app.core.logging_utils import new_log_file
 from app.core.file_scan import FolderScan, scan_folder
@@ -4157,7 +4158,7 @@ class MainWindow(QMainWindow):
         passphrase, accepted = QInputDialog.getText(
             self,
             "SSH key passphrase",
-            "Enter SSH key passphrase. Leave blank if the key is already loaded in ssh-agent.",
+            "Enter the passphrase of your SSH key.\nThis is not your QSAC (the 6 words for QRIScloud).",
             QLineEdit.Password,
         )
         if not accepted:
@@ -4170,9 +4171,28 @@ class MainWindow(QMainWindow):
         key = passphrase_cache_key(profile.ssh_key_path)
         if key in self._session_passphrases:
             return self._session_passphrases[key]
+        # Check on this computer, no login: a key without a passphrase needs no
+        # question, and a wrong answer never reaches QRIScloud.
+        keygen = detect_ssh_keygen(self.detected_ssh)
+        can_check = is_executable_file(keygen) and Path(profile.ssh_key_path).expanduser().is_file()
+        if can_check and passphrase_opens_key(profile.ssh_key_path, "", keygen):
+            self._session_passphrases[key] = ""
+            return ""
         passphrase = self._ask_passphrase(profile)
-        if passphrase is not None:
-            self._session_passphrases[key] = passphrase
+        if passphrase is None:
+            return None
+        # A blank answer is known not to open it: the check above just tried "".
+        if can_check and (not passphrase or not passphrase_opens_key(profile.ssh_key_path, passphrase, keygen)):
+            QMessageBox.warning(
+                self,
+                "Wrong passphrase",
+                "That does not unlock your SSH key, so the app did not connect.\n\n"
+                "Your QSAC (the 6 words) is a different secret and is not used here. "
+                "If you have forgotten the passphrase, open First-time setup and click "
+                "\"Make a new key instead\" on the SSH key page.",
+            )
+            return None
+        self._session_passphrases[key] = passphrase
         return passphrase
 
     def _forget_passphrase_if_rejected(self, text: str) -> None:

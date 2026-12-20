@@ -35,22 +35,18 @@ On a computer where MSYS2 is already installed, such as the shared virtual machi
 
 ### What you will be asked to type
 
-Setup asks for four things. Have them ready:
+Setup asks for three things. Have them ready:
 
 - your **QRIScloud username** and **collection ID** (step 1);
-- a new **passphrase** for your key, which you invent (step 5);
 - your **QSAC**, once, in a small login window (step 6).
+
+After setup the app connects with your SSH key, so you never type the QSAC again.
 
 ### Your QRIScloud password is the QSAC
 
 The **QSAC** (QRIScloud Services Access Credential) is the password for QRIScloud. It is **6 words**. It is not your university password. Get it, or look it up, at [services.qriscloud.org.au/credential](https://services.qriscloud.org.au/credential) before you start.
 
-Do not confuse the two secrets in this guide:
-
-| Secret | What it is | Where you type it |
-| --- | --- | --- |
-| **QSAC** | 6 words given to you by QRIScloud. | Once, in the **QRIScloud login** window (step 6). |
-| **Key passphrase** | A new one you invent yourself, at least 8 characters. | When creating the key (step 5), then once each time you open the app. |
+The QSAC is only for registering your key (step 6). Never type it anywhere else: if the app ever asks for an **SSH key passphrase**, that is a different secret (see step 5).
 
 Example names such as **Alex**, **uqabcdef**, and **Q0101** are illustrations. Replace them with your details.
 
@@ -160,13 +156,12 @@ An **SSH key pair** consists of two files in the `.ssh` folder of your Windows u
 
 ### If the page says a key was found
 
-You already have `qriscloud_ed25519` and its `.pub` file. The app uses them and changes nothing. Click **Next**. You need that key's passphrase in step 6.
+You already have `qriscloud_ed25519` and its `.pub` file. The app uses them and changes nothing. Click **Next**. If that key has a passphrase, you need it in step 6. If you have forgotten it, click **Make a new key instead**.
 
 ### If you do not have a key yet
 
-1. Invent a **new passphrase** of at least 8 characters. Type it in **New passphrase**, and again in **Type it again**. **This is not your QSAC** and not your university password. It only protects the private key if someone copies the file.
-2. Store the passphrase in your password manager. Nobody can recover it for you. The app asks for it once each time you open the app.
-3. Click **Create my key**.
+1. Click **Create my key**. The key is saved in your Windows user folder, so your Windows login protects it, and the app connects without asking for anything.
+2. Optional: to also protect the key with a passphrase, tick **Also protect the key with a passphrase** before clicking **Create my key**, and type a new passphrase of at least 8 characters twice. **This is not your QSAC.** Nobody can recover it for you, and the app asks for it once each time you open the app.
 
 **Expected result:** the page shows **Ready** in green with the path of your new key, and **Next** becomes available.
 
@@ -238,7 +233,7 @@ Setup has already tested the login and loaded your collection. Use this step to 
 **Window: QRIS Rsync Manager.**
 
 1. Select your profile and click **Test SSH**, at the right of the Profile box.
-2. If asked for your **SSH key passphrase**, enter the one you chose in step 5. This is not your QSAC. The app keeps it only for the current session, so it asks again the next time you open the app.
+2. If you chose a key passphrase in step 5, the app asks for it. This is not your QSAC. The app keeps it only for the current session, so it asks again the next time you open the app. A key without a passphrase is never asked for one.
 3. Read the Log panel. Look for `QRIS_SSH_OK` and `SSH test succeeded using ...`. An exit code of **0** means success.
 4. In the **Remote** panel, check that **Path** is `/data/` plus your actual collection ID. Click **Load**.
 
@@ -252,7 +247,7 @@ The app tries the other direct host if the first one fails. It records a new ser
 2. Double-click a folder in either table to open it. **Up** moves to its parent folder.
 3. Use **Refresh** to request an up-to-date view. Revisiting a remote folder can show a cached listing until you refresh it.
 4. Before any transfer, read both **Path** boxes. They tell you which local and remote folders you are working with.
-5. Next time you open the app, both panes open at the folders you last used with this profile. The app lists your QRIScloud folder straight away, so it asks for your SSH key passphrase as it opens.
+5. Next time you open the app, both panes open at the folders you last used with this profile, and the app lists your QRIScloud folder straight away (asking for the key passphrase first, if your key has one).
 
 **Checkpoint:** you can see your intended remote destination. If it says permission denied or cannot find the collection, check the username and Q number with the person who invited you.
 
@@ -460,7 +455,7 @@ Read the **first specific error** in the Log as well as the final exit code. A n
 | What you see | What to check or do |
 | --- | --- |
 | `Permission denied (publickey)` | Check the exact UQ identity, private key path, and registration of its matching `.pub` key. |
-| Wrong passphrase or unable to load key | Use the private file without `.pub`. An encrypted key needs its original passphrase; a forgotten passphrase cannot be recovered by the app. Ask for help arranging a replacement key. |
+| "Wrong passphrase" or unable to load key | Use the private file without `.pub`. The passphrase is checked on your computer before any login, and your QSAC is not it. A forgotten passphrase cannot be recovered: open **First-time setup** and click **Make a new key instead** on the SSH key page. The old key files are kept. |
 | SSH test succeeds, but collection access fails | Check the Q number and `/data/Qnnnn` path. Ask the owner to confirm access for that exact identity. |
 | Browsing works, but upload is denied | You may have read-only access. Ask the owner to confirm write permission. |
 | Timeout, hostname cannot be resolved, or connection refused | Check internet access and the host spelling. The app can fall back between ssh1 and ssh2. Ask IT about outbound SSH on port 22 or required network access. |

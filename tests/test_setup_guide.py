@@ -161,10 +161,13 @@ def test_key_is_created_in_the_app_with_a_checked_passphrase(tmp_path, monkeypat
 
     monkeypatch.setattr(setup_guide_dialog, "create_key", fake_create_key)
 
+    dialog.use_passphrase_check.setChecked(True)
+    dialog._create_key()
+    assert "untick" in warnings[-1]
     dialog.passphrase_edit.setText("a good passphrase")
     dialog.passphrase_again_edit.setText("a different one")
     dialog._create_key()
-    assert "not the same" in warnings[0]
+    assert "not the same" in warnings[-1]
     assert created == []
 
     dialog.passphrase_again_edit.setText("a good passphrase")
@@ -175,6 +178,50 @@ def test_key_is_created_in_the_app_with_a_checked_passphrase(tmp_path, monkeypat
     assert dialog.key_created
     assert dialog.currentPage().isComplete()
     assert dialog.passphrase_edit.text() == ""
+    dialog.close()
+
+
+def test_key_is_created_without_a_passphrase_by_default(tmp_path, monkeypatch) -> None:
+    dialog = _dialog(tmp_path)
+    dialog.next()
+    assert not dialog.use_passphrase_check.isChecked()
+    assert dialog.passphrase_fields.isHidden()
+    created: list[tuple] = []
+
+    def fake_create_key(key_path, passphrase, keygen_path, comment=""):
+        created.append((Path(key_path), passphrase))
+        Path(key_path).parent.mkdir(exist_ok=True)
+        Path(key_path).write_text("PRIVATE", encoding="utf-8")
+        Path(str(key_path) + ".pub").write_text(PUBLIC_KEY + "\n", encoding="utf-8")
+        return CommandResult(0, "")
+
+    monkeypatch.setattr(setup_guide_dialog, "create_key", fake_create_key)
+    # Typed and then unticked: the passphrase is dropped, not used.
+    dialog.use_passphrase_check.setChecked(True)
+    dialog.passphrase_edit.setText("typed then changed my mind")
+    dialog.use_passphrase_check.setChecked(False)
+
+    dialog._create_key()
+    _wait_for_task(dialog)
+
+    assert created == [(tmp_path / "ssh" / "qriscloud_ed25519", "")]
+    assert dialog.key_created
+    dialog.close()
+
+
+def test_a_forgotten_key_can_be_replaced_by_a_new_one_without_touching_it(tmp_path, monkeypatch) -> None:
+    dialog = _dialog(tmp_path, key=True)
+    dialog.next()
+    old_key = dialog.key_path
+    assert dialog.new_key_button.isVisible()
+    assert not dialog.create_key_box.isVisible()
+
+    dialog.new_key_button.click()
+
+    assert dialog.key_path == old_key.with_name("qriscloud_ed25519_2")
+    assert dialog.create_key_box.isVisible()
+    assert not dialog.new_key_button.isVisible()
+    assert old_key.read_text(encoding="utf-8") == "PRIVATE"
     dialog.close()
 
 

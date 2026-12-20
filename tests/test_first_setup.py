@@ -14,6 +14,7 @@ from app.core.first_setup import (
     connect_key,
     create_key,
     key_state,
+    next_free_key_path,
     passphrase_opens_key,
     passphrase_problem,
     read_public_key,
@@ -112,6 +113,30 @@ def test_real_ssh_keygen_creates_a_passphrase_protected_key(tmp_path) -> None:
     assert passphrase_opens_key(key, "correct horse battery", str(KEYGEN))
     assert not passphrase_opens_key(key, "a wrong passphrase", str(KEYGEN))
     assert not passphrase_opens_key(key, "", str(KEYGEN))
+
+
+@pytest.mark.skipif(not KEYGEN.is_file(), reason="needs MSYS2 ssh-keygen")
+def test_real_ssh_keygen_creates_a_key_without_a_passphrase(tmp_path) -> None:
+    key = tmp_path / "folder with space" / "qriscloud_ed25519"
+
+    result = create_key(key, "", str(KEYGEN), "uqabcdef test")
+
+    assert result.returncode == 0, result.output
+    assert key_state(key) == "ready"
+    assert passphrase_opens_key(key, "", str(KEYGEN))
+
+
+def test_next_free_key_path_skips_names_with_either_file(tmp_path) -> None:
+    key = tmp_path / "qriscloud_ed25519"
+    key.write_text("PRIVATE", encoding="utf-8")
+    (tmp_path / "qriscloud_ed25519_2.pub").write_text(PUBLIC_KEY, encoding="utf-8")
+
+    assert next_free_key_path(key) == tmp_path / "qriscloud_ed25519_3"
+
+
+def test_an_empty_passphrase_is_allowed_but_a_short_one_is_not() -> None:
+    assert passphrase_problem("", "") is None
+    assert "at least" in passphrase_problem("short", "short")
 
 
 def test_register_command_logs_in_by_password_once_and_sends_no_key_file(tmp_path) -> None:

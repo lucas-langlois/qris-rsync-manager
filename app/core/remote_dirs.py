@@ -6,7 +6,7 @@ from dataclasses import dataclass
 
 from .paths import detect_ssh, ssh_host_key_options
 from .profiles import Profile
-from .rsync_command import SSH_KEEPALIVE_OPTIONS
+from .rsync_command import KEY_ONLY_OPTIONS, SSH_KEEPALIVE_OPTIONS
 
 
 @dataclass
@@ -100,7 +100,13 @@ def remote_cache_namespace(profile: Profile) -> tuple[object, ...]:
     return (clean.name, clean.username, clean.host, clean.ssh_port, clean.ssh_key_path)
 
 
-def build_remote_ssh_base(profile: Profile, ssh_path: str | None = None, batch_mode: bool = True) -> list[str]:
+def build_remote_ssh_base(
+    profile: Profile,
+    ssh_path: str | None = None,
+    batch_mode: bool = True,
+    key_only: bool = True,
+) -> list[str]:
+    """ssh up to the remote command. ``key_only=False`` is for Bunya, which also asks for an MFA code."""
     clean = profile.normalized()
     executable = ssh_path or detect_ssh()
     command = [
@@ -108,6 +114,7 @@ def build_remote_ssh_base(profile: Profile, ssh_path: str | None = None, batch_m
         "-p",
         str(clean.ssh_port),
         *SSH_KEEPALIVE_OPTIONS,
+        *(KEY_ONLY_OPTIONS if key_only else []),
         *ssh_host_key_options(executable),
         "-o",
         "ConnectTimeout=15",

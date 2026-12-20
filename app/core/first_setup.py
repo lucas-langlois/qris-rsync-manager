@@ -102,8 +102,21 @@ def key_state(key_path: str | Path) -> str:
     return "public_only" if public else "none"
 
 
+def next_free_key_path(key_path: str | Path) -> Path:
+    """A new key name beside *key_path* (``qriscloud_ed25519_2``...) with neither file existing.
+
+    Used when the existing key cannot be unlocked: the old files are kept, never overwritten.
+    """
+    key = Path(key_path)
+    number = 2
+    while key_state(key.with_name(f"{key.name}_{number}")) != "none":
+        number += 1
+    return key.with_name(f"{key.name}_{number}")
+
+
 def passphrase_problem(passphrase: str, repeated: str) -> str | None:
-    if len(passphrase) < MIN_PASSPHRASE_LENGTH:
+    """Check a chosen passphrase. An empty one means no passphrase, which is allowed."""
+    if passphrase and len(passphrase) < MIN_PASSPHRASE_LENGTH:
         return f"Choose a passphrase of at least {MIN_PASSPHRASE_LENGTH} characters."
     if passphrase != repeated:
         return "The two passphrases are not the same. Type them again."
@@ -122,25 +135,35 @@ def read_public_key(key_path: str | Path) -> str:
     return lines[0]
 
 
-def build_keygen_command(key_path: str | Path, keygen_path: str, comment: str = "") -> list[str]:
+def build_keygen_command(
+    key_path: str | Path, keygen_path: str, comment: str = "", no_passphrase: bool = False
+) -> list[str]:
     command = [keygen_path, "-q", "-t", "ed25519"]
     if comment:
         command.extend(["-C", comment])
+    if no_passphrase:
+        # Empty, so nothing secret on the command line. A real passphrase goes through askpass.
+        command.extend(["-N", ""])
     return [*command, "-f", path_for_ssh(key_path, keygen_path)]
 
 
 def create_key(key_path: str | Path, passphrase: str, keygen_path: str, comment: str = "") -> CommandResult:
-    """Create a new key pair. Never overwrites: refuses if either file exists."""
+    """Create a new key pair. Never overwrites: refuses if either file exists.
+
+    An empty *passphrase* creates a key without one (the default in setup): the
+    key file is in the user's Windows profile, so their Windows login protects it.
+    """
     key = Path(key_path).expanduser()
     if key_state(key) != "none":
         return CommandResult(1, f"A key file already exists at {key}. Nothing was overwritten.")
-    if len(passphrase) < MIN_PASSPHRASE_LENGTH:
+    if passphrase and len(passphrase) < MIN_PASSPHRASE_LENGTH:
         return CommandResult(1, f"Choose a passphrase of at least {MIN_PASSPHRASE_LENGTH} characters.")
     env: dict[str, str] | None = None
     try:
         key.parent.mkdir(parents=True, exist_ok=True)
         env = build_askpass_environment(passphrase, ssh_path=keygen_path)
-        result = _run(build_keygen_command(key, keygen_path, comment), env, timeout=60)
+        command = build_keygen_command(key, keygen_path, comment, no_passphrase=not passphrase)
+        result = _run(command, env, timeout=60)
     except OSError as exc:
         return CommandResult(1, f"Could not create the key: {exc}")
     finally:

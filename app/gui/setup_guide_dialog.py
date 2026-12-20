@@ -35,6 +35,7 @@ from app.core.first_setup import (
     default_key_path,
     detect_setup_tools,
     key_state,
+    next_free_key_path,
     passphrase_problem,
     public_key_path,
     read_public_key,
@@ -223,7 +224,7 @@ class SetupGuideDialog(QWizard):
         layout.addWidget(
             _paragraph(
                 "<p>This setup connects the app to your QRIScloud collection. It does each step for you; "
-                "you only type your details, a new passphrase, and your QRIScloud password once.</p>"
+                "you only type your details, and your QRIScloud password once.</p>"
                 "<p><b>Have your QSAC ready.</b> The QSAC (QRIScloud Services Access Credential) is the "
                 "password for QRIScloud: <b>6 words</b>. It is not your university password. "
                 f'<a href="{QSAC_URL}">Get your QSAC at services.qriscloud.org.au/credential</a></p>'
@@ -314,25 +315,43 @@ class SetupGuideDialog(QWizard):
         box.setContentsMargins(0, 0, 0, 0)
         box.addWidget(
             _paragraph(
-                f"<p><b>Invent a new passphrase</b> of at least {MIN_PASSPHRASE_LENGTH} characters. "
-                "<b>This is not your QSAC</b> and not your university password: it is a new one that only "
-                "protects the key if someone copies the file. The app asks "
-                "for it once each time you open it. <b>It cannot be recovered</b>, so keep it in your "
-                "password manager.</p>"
+                "<p>The key is saved in your Windows user folder, so your Windows login protects it, "
+                "and the app connects without asking for anything.</p>"
+            )
+        )
+        self.use_passphrase_check = QCheckBox("Also protect the key with a passphrase (optional)")
+        self.use_passphrase_check.toggled.connect(self._show_passphrase_fields)
+        box.addWidget(self.use_passphrase_check)
+        self.passphrase_fields = QWidget()
+        fields = QVBoxLayout(self.passphrase_fields)
+        fields.setContentsMargins(0, 0, 0, 0)
+        fields.addWidget(
+            _paragraph(
+                f"<p>Invent a new passphrase of at least {MIN_PASSPHRASE_LENGTH} characters. "
+                "<b>This is not your QSAC</b> and not your university password. The app asks for it once "
+                "each time you open it. <b>It cannot be recovered</b>, so keep it in your password "
+                "manager.</p>"
             )
         )
         self.passphrase_edit = QLineEdit()
         self.passphrase_edit.setEchoMode(QLineEdit.Password)
         self.passphrase_edit.setPlaceholderText("New passphrase")
-        box.addWidget(self.passphrase_edit)
+        fields.addWidget(self.passphrase_edit)
         self.passphrase_again_edit = QLineEdit()
         self.passphrase_again_edit.setEchoMode(QLineEdit.Password)
         self.passphrase_again_edit.setPlaceholderText("Type it again")
-        box.addWidget(self.passphrase_again_edit)
+        fields.addWidget(self.passphrase_again_edit)
+        self.passphrase_fields.hide()
+        box.addWidget(self.passphrase_fields)
         self.create_key_button = QPushButton("Create my key")
         self.create_key_button.clicked.connect(self._create_key)
         box.addWidget(self.create_key_button)
         layout.addWidget(self.create_key_box)
+
+        self.new_key_button = QPushButton("Make a new key instead (for example, I forgot this key's passphrase)")
+        self.new_key_button.setToolTip("The existing key files are kept. The new key gets a new file name.")
+        self.new_key_button.clicked.connect(lambda: self.use_key(next_free_key_path(self.key_path)))
+        layout.addWidget(self.new_key_button)
 
         self.other_key_button = QPushButton("Use a key I already have…")
         self.other_key_button.setToolTip("Pick the private key file (the one without .pub).")
@@ -364,13 +383,25 @@ class SetupGuideDialog(QWizard):
             )
         self.key_status_label.setText(text)
         self.create_key_box.setVisible(state == "none")
+        self.new_key_button.setVisible(state != "none" and not self.key_created)
+        self.new_key_button.setEnabled(not self._busy)
         self.create_key_button.setEnabled(not self._busy)
         self.other_key_button.setEnabled(not self._busy)
         self._key_page_widget.completeChanged.emit()
 
+    def _show_passphrase_fields(self, show: bool) -> None:
+        self.passphrase_fields.setVisible(show)
+        if not show:
+            self.passphrase_edit.clear()
+            self.passphrase_again_edit.clear()
+
     def _create_key(self) -> None:
-        passphrase = self.passphrase_edit.text()
-        problem = passphrase_problem(passphrase, self.passphrase_again_edit.text())
+        wants_passphrase = self.use_passphrase_check.isChecked()
+        passphrase = self.passphrase_edit.text() if wants_passphrase else ""
+        if wants_passphrase and not passphrase:
+            problem = "Type a passphrase, or untick the passphrase box."
+        else:
+            problem = passphrase_problem(passphrase, self.passphrase_again_edit.text() if wants_passphrase else "")
         if problem:
             QMessageBox.warning(self, "Check the passphrase", problem)
             return

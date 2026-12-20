@@ -37,8 +37,8 @@ On first launch, Windows may show a security warning because this is not yet a c
 - Local deletion uses the Windows Recycle Bin; remote deletion requires typed confirmation
 - QRIScloud connection profiles
 - Atomic profile saving, backup recovery, and isolation of malformed profile records
-- SSH key authentication with in-app passphrase prompt
-- Session-only passphrase reuse, shared by profiles that use the same SSH key; passphrases are not saved
+- SSH key authentication only: QRIScloud connections never fall back to a password login
+- Keys without a passphrase by default; an optional passphrase is checked on this computer before any login and kept for the session only
 - In-app first-time setup: checks for rsync and SSH, creates the SSH key, registers it with QRIScloud, tests the login and saves the profile, with no PowerShell needed
 - Per-user QRIScloud host-key trust with protection against unexpected server identity changes
 - Automatic fallback between `ssh1.qriscloud.org.au` and `ssh2.qriscloud.org.au`
@@ -127,7 +127,7 @@ Have your QRIScloud username, collection ID (for example `Q0101`) and **QSAC** r
 
 1. **Details**: QRIScloud username and collection ID.
 2. **Transfer tools**: shown only when rsync, SSH or ssh-keygen is missing.
-3. **SSH key**: uses `%USERPROFILE%\.ssh\qriscloud_ed25519` if it exists (never overwritten), otherwise creates it with a passphrase of at least 8 characters. Another existing key can be chosen instead.
+3. **SSH key**: uses `%USERPROFILE%\.ssh\qriscloud_ed25519` if it exists (never overwritten), otherwise creates it without a passphrase (your Windows login protects the file), or with one of at least 8 characters if you tick the passphrase box. Another existing key can be chosen instead.
 4. **Connect**: tests the key. If QRIScloud does not know it, ssh logs in once with the QSAC, typed into a **QRIScloud login** window that says which password is meant, and appends the public key to `~/.ssh/authorized_keys`. The key is then tested again.
 5. **Save profile**: the profile is saved and the collection opens.
 
@@ -156,7 +156,11 @@ Do not use the `.pub` file in the app. The `.pub` file is the public key you pro
 C:\Users\<you>\.ssh\qriscloud_ed25519.pub
 ```
 
-The app may ask for the SSH key passphrase. It keeps the passphrase in memory for the current app session only; it is not saved into the profile. Profiles that use the same SSH key file share it, so switching profile does not ask again. If QRIScloud rejects the key, the remembered passphrase is cleared and you are asked again.
+A key without a passphrase is never asked for one. For a key with a passphrase, the app asks once and checks it on this computer before any login, so a wrong one (for example the QSAC) is refused without contacting QRIScloud. It keeps the passphrase in memory for the current app session only; it is not saved into the profile. Profiles that use the same SSH key file share it, so switching profile does not ask again. If QRIScloud rejects the key, the remembered passphrase is cleared, so a key with a passphrase is asked for again.
+
+If you have forgotten a key's passphrase, open **First-time setup** and click **Make a new key instead** on the SSH key page. The old key files are kept; the new key gets a new name (`qriscloud_ed25519_2`) and is registered with your QSAC.
+
+QRIScloud connections use the key only (`PreferredAuthentications=publickey`). In earlier versions, a key that would not unlock fell back to a password login, so typing the QSAC into the passphrase box logged in with the QSAC instead of the key.
 
 On the first connection, the app automatically records the QRIScloud server identity in a per-user file under `%APPDATA%\QRISRsyncManager`. A new host is trusted once; an unexpected identity change is rejected. Users do not need to configure MSYS2 `known_hosts` manually, including on shared Windows servers.
 
@@ -182,8 +186,8 @@ See the official [QRISdata collection guide](https://www.qriscloud.org.au/suppor
 Each profile remembers the local and QRIScloud folders you last had open
 (in `%APPDATA%\QRISRsyncManager\last_folders.json`) and reopens them next
 time. A QRIScloud folder is reopened only if it is in the profile's collection.
-Because the QRIScloud folder is listed as the app opens, a profile with a
-passphrase-protected key asks for the passphrase at start. If the listing
+Because the QRIScloud folder is listed as the app opens, a key with a
+passphrase is asked for at start. If the listing
 fails at start, the reason goes to the log and **Load** tries again.
 
 A yellow bar under the Profile box shows anything that stops the app from

@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from .askpass import build_askpass_environment, scrub_askpass_environment
 from .paths import detect_ssh, ssh_host_key_options
 from .profiles import Profile
-from .rsync_command import SSH_KEEPALIVE_OPTIONS
+from .rsync_command import KEY_ONLY_OPTIONS, SSH_KEEPALIVE_OPTIONS
 
 
 @dataclass
@@ -26,6 +26,7 @@ def build_ssh_test_command(profile: Profile, ssh_path: str | None = None, batch_
         "-p",
         str(clean.ssh_port),
         *SSH_KEEPALIVE_OPTIONS,
+        *KEY_ONLY_OPTIONS,
         *ssh_host_key_options(executable),
         "-o",
         "ConnectTimeout=15",
