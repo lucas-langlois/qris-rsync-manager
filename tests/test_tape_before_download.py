@@ -3,6 +3,7 @@ from __future__ import annotations
 from PySide6.QtWidgets import QApplication, QDialog, QMessageBox
 
 from app.core.medici import TapeFile, TapeStatus
+from app.gui import main_window
 from app.gui.main_window import FallbackCommandWorker, MainWindow
 from app.gui.tape_status import TapeStatusDialog, TapeStatusWorker
 
@@ -191,4 +192,31 @@ def test_the_three_synchronise_buttons_pass_their_direction(monkeypatch, tmp_pat
     window.get_sync_button.click()
     window.build_selection_button.click()
     assert modes == [MODE_UPLOAD, MODE_DOWNLOAD, MODE_BOTH]
+    window.close()
+
+
+def test_tooltips_follow_the_mode_and_the_result_row_sends_after_an_upload(monkeypatch, tmp_path) -> None:
+    monkeypatch.setenv("APPDATA", str(tmp_path / "appdata"))
+    QApplication.instance() or QApplication([])
+    window = MainWindow()
+    monkeypatch.setattr(window.collection_pane, "refresh", lambda *args, **kwargs: None)
+    window.local_folder_edit.setText(str(tmp_path))
+    assert str(tmp_path) in window.upload_button.toolTip()
+    window.mode_combo.setCurrentIndex(window.mode_combo.findData("collections"))
+    window.collection_pane.path_edit.setText("/data/Q0202/source")
+    window._update_transfer_scope_ui()
+    assert str(tmp_path) not in window.upload_button.toolTip()
+    assert "/data/Q0202/source" in window.upload_button.toolTip()
+    window.mode_combo.setCurrentIndex(window.mode_combo.findData("local"))
+
+    monkeypatch.setattr(main_window, "set_keep_awake", lambda on: True)
+    clicked: list[str] = []
+    monkeypatch.setattr(window, "_build_sync_selection", lambda mode=None: clicked.append(mode))
+    window._operation_chain_finished("Packaged upload", 23, show_result=True)
+    window.result_button.click()
+    window._operation_chain_finished("Synchronise: download", 12, show_result=True)
+    window.result_button.click()
+    from app.core.sync_compare import MODE_BOTH, MODE_UPLOAD
+
+    assert clicked == [MODE_UPLOAD, MODE_BOTH]
     window.close()

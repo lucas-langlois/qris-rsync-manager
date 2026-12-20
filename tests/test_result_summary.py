@@ -29,7 +29,7 @@ def test_batched_runs_give_no_count_because_early_batches_scroll_out_of_the_log(
 
 def test_a_failed_comparison_does_not_talk_about_copied_files() -> None:
     for code in (130, 12, 23):
-        advice = summarize_result("Compare download", code, "").advice
+        advice = summarize_result("Preview download", code, "").advice
         assert "copied" not in advice and "Nothing was changed" in advice, code
 
 
@@ -42,8 +42,8 @@ def test_nothing_to_copy_and_dry_runs_say_so() -> None:
     assert summarize_result("Upload", 0, "No files were transferred, so no receipt was written.\n").headline == (
         "Upload finished. Nothing needed copying."
     )
-    dry = summarize_result("Dry run", 0, "")
-    assert dry.headline == "Dry run finished. Nothing was changed."
+    dry = summarize_result("Preview upload", 0, "")
+    assert dry.headline == "Preview upload finished. Nothing was changed."
     assert "would be copied" in dry.advice
 
 
@@ -205,9 +205,9 @@ def test_a_rejected_key_opens_setup(monkeypatch, tmp_path) -> None:
 
 
 def test_dry_run_leftovers() -> None:
-    assert summarize_result("Packaged upload dry run", 12, "").next_step is NextStep.RUN_AGAIN
-    assert summarize_result("Dry run", 24, "").advice.endswith("checked.")
-    assert "tape" not in summarize_result("Compare download", 30, "").advice
+    assert summarize_result("Preview packaged upload", 12, "").next_step is NextStep.RUN_AGAIN
+    assert summarize_result("Preview upload", 24, "").advice.endswith("checked.")
+    assert "tape" not in summarize_result("Preview download", 30, "").advice
 
 
 # Activity panel --------------------------------------------------------------
@@ -261,7 +261,7 @@ def test_an_unexplained_failure_opens_the_details_without_changing_the_preferenc
 
 def test_a_comparison_shows_its_findings(monkeypatch, tmp_path) -> None:
     window = _window(monkeypatch, tmp_path)
-    window._start_worker(_QuickWorker(0), "Dry run", show_result=True)
+    window._start_worker(_QuickWorker(0), "Preview upload", show_result=True)
     _wait_until_idle(window)
     assert not window.log_output.isHidden()
     window.close()

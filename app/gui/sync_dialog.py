@@ -427,6 +427,10 @@ class SynchronizeDialog(QDialog):
         row.addStretch()
         return row
 
+    def mode(self) -> str:
+        button = self.mode_buttons.checkedButton()
+        return button.property("mode") if button is not None else MODE_BOTH
+
     def _filter_row(self) -> QHBoxLayout:
         row = QHBoxLayout()
         self.filter_edit = QLineEdit()

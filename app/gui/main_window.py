@@ -2019,6 +2019,7 @@ class MainWindow(QMainWindow):
         self.send_sync_button = QPushButton("Send to QRIScloud…")
         self.get_sync_button = QPushButton("Get from QRIScloud…")
         self.build_selection_button = QPushButton("Synchronise both ways…")
+        self._result_sync_button = self.build_selection_button  # What the result row's Synchronise… opens.
         self.upload_button = QPushButton("Upload folder")
         self.recall_button = QPushButton("Recall from tape")
         self.tape_status_button = QPushButton("Check tape status")
@@ -2028,8 +2029,8 @@ class MainWindow(QMainWindow):
         self.stop_button.setEnabled(False)
         self.selection_status_label = QLabel("Current folder")
 
-        self.dry_run_button.setToolTip("Compare upload changes only; does not transfer or delete files.")
-        self.download_dry_run_button.setToolTip("Compare download changes only; does not transfer or delete files.")
+        self.dry_run_button.setToolTip("Preview an upload: shows what would be copied, changes nothing.")
+        self.download_dry_run_button.setToolTip("Preview a download: shows what would be copied, changes nothing.")
         self.send_sync_button.setToolTip(
             "Compare the two folders, then upload what is new or changed on this computer. Nothing is deleted."
         )
@@ -2122,6 +2123,10 @@ class MainWindow(QMainWindow):
         self.mode_combo.currentIndexChanged.connect(self._mode_changed)
         self.remote_collection_combo.activated.connect(self._remote_collection_picked)
         self.collection_pane.pathChanged.connect(self._update_collection_exclusions)
+        # Keep the button tooltips naming the folders on screen.
+        self.collection_pane.pathChanged.connect(self._update_transfer_scope_ui)
+        self.local_folder_edit.textChanged.connect(self._update_transfer_scope_ui)
+        self.remote_path_edit.textChanged.connect(self._update_transfer_scope_ui)
         self.remote_path_edit.editingFinished.connect(self._sync_remote_collection_combo)
         self.collection_pane.busyChanged.connect(self._collection_pane_busy_changed)
         self.collection_pane.selectionChanged.connect(self._update_transfer_scope_ui)
@@ -3707,6 +3712,8 @@ class MainWindow(QMainWindow):
             mode=self._sync_mode,
         )
         outcome = dialog.exec()
+        if outcome in (SynchronizeDialog.RECOMPARE, SynchronizeDialog.RECOMPARE_SUGGESTED):
+            self._sync_mode = dialog.mode()  # Compare again keeps the direction chosen in the window.
         if outcome == SynchronizeDialog.RECOMPARE:
             self._build_sync_selection()
         elif outcome == SynchronizeDialog.RECOMPARE_SUGGESTED and dialog.suggested_remote_path:
@@ -3948,6 +3955,14 @@ class MainWindow(QMainWindow):
             self.download_dry_run_button.setText("Compare right folder → left")
             self.download_button.setText("Copy right folder → left")
             self.selection_status_label.setText("Current folder")
+        # Server-side copies: both folders are on QRIScloud.
+        left = self.collection_pane.path_edit.text() or "the left folder"
+        right = self.remote_path_edit.text() or "the right folder"
+        what = "the selected items" if selected_scope else "the folder"
+        self.upload_button.setToolTip(f"Copy {what} from {left} to {right}, on the QRIScloud server. Nothing is deleted.")
+        self.download_button.setToolTip(f"Copy {what} from {right} to {left}, on the QRIScloud server. Nothing is deleted.")
+        self.dry_run_button.setToolTip(f"Show what a copy from {left} to {right} would do. Changes nothing.")
+        self.download_dry_run_button.setToolTip(f"Show what a copy from {right} to {left} would do. Changes nothing.")
         idle = (
             self.current_thread is None
             and self.compare_thread is None
@@ -4598,6 +4613,8 @@ class MainWindow(QMainWindow):
         summary = None
         if show_result and not self._close_after_stop:
             summary = summarize_result(label, exit_code, self.log_output.toPlainText()[-20000:])
+            # After an upload, finishing it means sending, not both ways.
+            self._result_sync_button = self.send_sync_button if "upload" in label.lower() else self.build_selection_button
             self._show_result(summary, run_again)
         if (summary is not None and summary.show_log) or (summary is None and exit_code not in (0, 130)):
             # The log holds the answer (a comparison, an unexplained failure); not remembered.
@@ -4662,13 +4679,14 @@ class MainWindow(QMainWindow):
         self.result_banner.hide()
         self._result_step = NextStep.NONE
         self._result_run_again = None
+        self._result_sync_button = self.build_selection_button
 
     def _result_next_step(self) -> None:
         step, run_again = self._result_step, self._result_run_again
         if step is NextStep.RUN_AGAIN and run_again is not None:
             run_again()
         elif step is NextStep.SYNCHRONISE:
-            self.build_selection_button.click()
+            self._result_sync_button.click()
         elif step is NextStep.SETUP:
             self._open_setup_guide()
         elif step is NextStep.OPEN_LOG:
