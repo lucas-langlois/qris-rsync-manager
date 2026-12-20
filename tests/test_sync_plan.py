@@ -340,3 +340,16 @@ def test_unticked_conflicts_ask_to_be_checked() -> None:
     dialog = _dialog(plan)
     assert dialog.model.data(dialog.model.index(0, COL_ACTION)) == "? Check"
     dialog.close()
+
+
+def test_stripes_follow_the_view_and_edited_rows_stay_visible() -> None:
+    from app.gui.sync_dialog import COL_NAME, SHOW_UPLOADS
+
+    dialog = _dialog()
+    assert dialog.table.alternatingRowColors()
+    assert dialog.model.data(dialog.model.index(0, COL_NAME), Qt.BackgroundRole) is None
+    dialog.proxy.set_show(SHOW_UPLOADS)
+    shown = dialog.proxy.rowCount()
+    dialog.model.toggle_direction(dialog.proxy.mapToSource(dialog.proxy.index(0, 0)).row())
+    assert dialog.proxy.rowCount() == shown  # Not refiltered while editing.
+    dialog.close()

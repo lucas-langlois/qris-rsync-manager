@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 
 from PySide6.QtCore import QAbstractTableModel, QModelIndex, QSortFilterProxyModel, Qt, Signal
-from PySide6.QtGui import QBrush, QColor, QFont
+from PySide6.QtGui import QBrush, QColor, QFont, QPalette
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QButtonGroup,
@@ -135,7 +135,7 @@ class SyncTableModel(QAbstractTableModel):
         if role == Qt.BackgroundRole:
             if column == COL_ACTION:
                 return QBrush(self._action_colours(item)[0])
-            return QBrush(ROW_ALT_COLOUR if index.row() % 2 else ROW_COLOUR)
+            return None  # The view stripes rows in display order.
         if role == Qt.ForegroundRole:
             if column == COL_ACTION:
                 return QBrush(self._action_colours(item)[1])
@@ -293,6 +293,8 @@ class SyncFilterProxy(QSortFilterProxyModel):
         self.ticked_only = False
         self.show_choice = SHOW_ALL
         self.setSortRole(SORT_ROLE)
+        # Edits do not move or hide rows; filters and sorting apply when chosen.
+        self.setDynamicSortFilter(False)
 
     def set_text(self, text: str) -> None:
         self._refilter(lambda: setattr(self, "text", text.casefold().strip()))
@@ -360,7 +362,7 @@ class SynchronizeDialog(QDialog):
         layout.addWidget(self._tape_banner())
         self.warning_label = QLabel()
         self.warning_label.setWordWrap(True)
-        self.warning_label.setStyleSheet("color: #8a4b00; font-weight: 600;")
+        self.warning_label.setStyleSheet("color: #c25e00; font-weight: 600;")  # Readable on light and dark.
         layout.addWidget(self.warning_label)
         if suggested_remote_path:
             layout.addWidget(self._suggestion_banner(suggested_remote_path))
@@ -376,7 +378,13 @@ class SynchronizeDialog(QDialog):
         self.table.sortByColumn(COL_NAME, Qt.AscendingOrder)
         self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.table.setSelectionMode(QAbstractItemView.ExtendedSelection)
-        self.table.setAlternatingRowColors(False)  # The model paints its own stripes.
+        # Light stripes in the view's own order (sorted and filtered). The palette is
+        # fixed so the forced dark text stays readable in Windows dark mode.
+        self.table.setAlternatingRowColors(True)
+        palette = self.table.palette()
+        palette.setColor(QPalette.Base, ROW_COLOUR)
+        palette.setColor(QPalette.AlternateBase, ROW_ALT_COLOUR)
+        self.table.setPalette(palette)
         self.table.setShowGrid(False)
         self.table.setTextElideMode(Qt.ElideMiddle)  # Long names keep their distinct end.
         self.table.verticalHeader().setVisible(False)
@@ -404,7 +412,6 @@ class SynchronizeDialog(QDialog):
             "untick or change several rows. Nothing is ever deleted."
         )
         hint.setWordWrap(True)
-        hint.setStyleSheet("color: #5b6670;")
         layout.addWidget(hint)
         layout.addLayout(self._button_row())
 
@@ -443,7 +450,6 @@ class SynchronizeDialog(QDialog):
             grid.addWidget(label, row, 1)
         grid.setColumnStretch(1, 1)
         counts = QLabel(self._counts_text())
-        counts.setStyleSheet("color: #5b6670;")
         grid.addWidget(counts, 1, 2, 2, 1, Qt.AlignRight | Qt.AlignVCenter)
         return frame
 
@@ -676,11 +682,15 @@ class SynchronizeDialog(QDialog):
         return "Nothing ticked"
 
     def _update_show_counts(self) -> None:
+        # One pass over the rows. The list is not refiltered here, so a row being
+        # edited under a Show choice stays visible until the choice is clicked again.
+        counts = dict.fromkeys((show for show, _text in SHOW_CHOICES), 0)
+        for item in self.plan.items:
+            for show in counts:
+                if shows(show, item):
+                    counts[show] += 1
         for button in self.show_buttons.buttons():
-            count = sum(1 for item in self.plan.items if shows(button.property("show"), item))
-            button.setText(f"{button.property('label')} {count:,}")
-        if self.proxy.show_choice != SHOW_ALL:
-            self.proxy.set_show(self.proxy.show_choice)  # Rows may have left or joined the choice.
+            button.setText(f"{button.property('label')} {counts[button.property('show')]:,}")
 
     def confirmation_text(self) -> str:
         totals = self.totals()
