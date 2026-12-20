@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
     QGridLayout,
     QHBoxLayout,
     QHeaderView,
+    QInputDialog,
     QLabel,
     QLineEdit,
     QMenu,
@@ -73,18 +74,23 @@ STATUS_HELP = {
     SyncStatus.REMOTE_NEWER: "QRIScloud has a newer copy.",
     SyncStatus.CONFLICT: "Same time but different size. Check which one you want.",
     SyncStatus.ARCHIVE_NEW: "Many files of one type: uploaded as one .tar archive.",
-    SyncStatus.ARCHIVE_CHANGED: "Files changed since this folder was archived. Upload rebuilds the archive.",
+    SyncStatus.ARCHIVE_CHANGED: (
+        "This folder differs from its archive on QRIScloud. Sending rebuilds the archive from exactly the "
+        "files now here and replaces the one on QRIScloud: any archived file no longer here is lost from QRIScloud."
+    ),
     SyncStatus.REMOTE_ARCHIVE: "Archive on QRIScloud only. Downloading copies the .tar; it is not unpacked.",
     SyncStatus.ARCHIVE_SHRUNK: (
-        "The archive on QRIScloud lists files that are no longer on this computer. Uploading would "
-        "replace it with a smaller archive, and those files would be lost from QRIScloud. "
+        "The archive on QRIScloud lists more than this folder now holds: some archived files are probably no "
+        "longer here. Sending would replace it with a smaller archive and lose those files from QRIScloud. "
         "Leave it unticked, and put new files in a new folder."
     ),
 }
 
 # Rows that need a person's decision: they start unticked and Tick all leaves them alone.
-NEEDS_DECISION = (SyncStatus.CONFLICT, SyncStatus.ARCHIVE_SHRUNK)
-NOT_TICKED_BY_TICK_ALL = (SyncStatus.ARCHIVE_SHRUNK, SyncStatus.REMOTE_ARCHIVE)
+REPLACES_ARCHIVE = (SyncStatus.ARCHIVE_CHANGED, SyncStatus.ARCHIVE_SHRUNK)
+NEEDS_DECISION = (SyncStatus.CONFLICT, *REPLACES_ARCHIVE)
+NOT_TICKED_BY_TICK_ALL = (*REPLACES_ARCHIVE, SyncStatus.REMOTE_ARCHIVE)
+REPLACE_WORD = "REPLACE"
 
 
 def _when(timestamp: float | None) -> str:
@@ -570,9 +576,9 @@ class SynchronizeDialog(QDialog):
     def proxy_text_changed(self, text: str) -> None:
         self.proxy.set_text(text)
 
-    def shrunk_archives(self) -> list[SyncItem]:
-        """Ticked archive rows whose upload would drop files from QRIScloud."""
-        return [item for item in self.plan.chosen(UPLOAD) if item.status == SyncStatus.ARCHIVE_SHRUNK]
+    def replaced_archives(self) -> list[SyncItem]:
+        """Ticked archive rows whose upload replaces an archive on QRIScloud."""
+        return [item for item in self.plan.chosen(UPLOAD) if item.status in REPLACES_ARCHIVE]
 
     def tape_downloads(self) -> list[SyncItem]:
         """Ticked downloads whose QRIScloud copy is on tape."""
@@ -681,11 +687,11 @@ class SynchronizeDialog(QDialog):
             warnings.append(f"⚠ {len(newer):,} ticked file(s) will replace a newer copy.")
         if conflicts:
             warnings.append(f"⚠ {conflicts:,} ticked file(s) differ in size but have the same time.")
-        shrunk = self.shrunk_archives()
-        if shrunk:
+        replaced = self.replaced_archives()
+        if replaced:
             warnings.append(
-                f"⚠ {len(shrunk):,} ticked archive(s) on QRIScloud hold files that are not on this computer. "
-                "Uploading replaces them, and those files are lost from QRIScloud."
+                f"⚠ {len(replaced):,} ticked archive(s) on QRIScloud will be replaced by exactly the files now "
+                "here. Archived files no longer here are lost from QRIScloud."
             )
         self.warning_label.setText("  ".join(warnings))
         self.warning_label.setVisible(bool(warnings))
@@ -748,28 +754,38 @@ class SynchronizeDialog(QDialog):
             tape = self.tape_downloads()
             if tape:
                 lines.append(f"    {len(tape):,} of them are on tape and wait for a recall (can take hours).")
-        shrunk = self.shrunk_archives()
-        if shrunk:
+        replaced = self.replaced_archives()
+        if replaced:
+            likely = sum(1 for item in replaced if item.status == SyncStatus.ARCHIVE_SHRUNK)
             lines.append(
-                f"\n⚠ {len(shrunk):,} archive(s) on QRIScloud hold files that are not on this computer. "
-                "They will be replaced by smaller archives, and those files will be LOST from QRIScloud."
+                f"\n⚠ {len(replaced):,} archive(s) on QRIScloud will be REPLACED by exactly the files now here. "
+                "Any archived file no longer here will be LOST from QRIScloud."
+                + (f" {likely:,} of them look bigger on QRIScloud than here." if likely else "")
             )
         newer = sum(1 for item in (*uploads, *downloads) if item.replaces_newer)
         if newer:
             lines.append(f"\n⚠ {newer:,} of the replaced file(s) are newer than the copy replacing them.")
-        if not shrunk:
+        if not replaced:
             lines.append("\nNothing is deleted on either side.")
         return "\n".join(lines)
 
     def _ask_confirmation(self) -> bool:
-        # No is the default when archived files would be lost, so Enter cannot do it.
-        default = QMessageBox.No if self.shrunk_archives() else QMessageBox.Yes
-        return (
-            QMessageBox.question(
-                self, "Start synchronising?", self.confirmation_text(), QMessageBox.Yes | QMessageBox.No, default
+        replaced = self.replaced_archives()
+        if not replaced:
+            return (
+                QMessageBox.question(self, "Start synchronising?", self.confirmation_text(), QMessageBox.Yes | QMessageBox.No)
+                == QMessageBox.Yes
             )
-            == QMessageBox.Yes
+        # Replacing an archive can lose files on QRIScloud, like a remote delete: type a word.
+        names = "\n".join(f"- {item.path or '(this folder)'}" for item in replaced[:10])
+        if len(replaced) > 10:
+            names += f"\n... and {len(replaced) - 10:,} more"
+        typed, accepted = QInputDialog.getText(
+            self,
+            "Replace archives on QRIScloud?",
+            f"{self.confirmation_text()}\n\nArchives to replace:\n{names}\n\nType {REPLACE_WORD} to go ahead.",
         )
+        return accepted and typed.strip() == REPLACE_WORD
 
     def _synchronise_clicked(self) -> None:
         if not (self.plan.chosen(UPLOAD) or self.plan.chosen(DOWNLOAD)):

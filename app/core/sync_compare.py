@@ -310,9 +310,9 @@ class SyncStatus(str, Enum):
     REMOTE_NEWER = "Newer on QRIScloud"
     CONFLICT = "Different size, same time"
     ARCHIVE_NEW = "Folder to archive"
-    ARCHIVE_CHANGED = "Archive out of date"
-    # The archive on QRIScloud lists more than this computer has: replacing it would lose files.
-    ARCHIVE_SHRUNK = "Archive on QRIScloud has files not here"
+    ARCHIVE_CHANGED = "Archive differs: sending replaces it"
+    # The archive on QRIScloud lists more than this computer has: replacing it may lose files.
+    ARCHIVE_SHRUNK = "Archive on QRIScloud may hold files not here"
     REMOTE_ARCHIVE = "Archive only on QRIScloud"
 
 
@@ -397,13 +397,15 @@ def default_action(status: SyncStatus, mode: str) -> tuple[str, bool]:
     """
     uploads = mode in (MODE_BOTH, MODE_UPLOAD)
     downloads = mode in (MODE_BOTH, MODE_DOWNLOAD)
-    if status in (SyncStatus.LOCAL_ONLY, SyncStatus.ARCHIVE_NEW, SyncStatus.ARCHIVE_CHANGED):
+    if status in (SyncStatus.LOCAL_ONLY, SyncStatus.ARCHIVE_NEW):
         return UPLOAD, uploads
     if status == SyncStatus.REMOTE_ONLY:
         return DOWNLOAD, downloads
     if status == SyncStatus.REMOTE_ARCHIVE:
         return DOWNLOAD, False
-    if status == SyncStatus.ARCHIVE_SHRUNK:
+    if status in (SyncStatus.ARCHIVE_CHANGED, SyncStatus.ARCHIVE_SHRUNK):
+        # Sending rebuilds the archive from the files here and replaces the one on
+        # QRIScloud, which drops anything no longer here. Always a person's decision.
         return UPLOAD, False
     if status == SyncStatus.LOCAL_NEWER:
         return (UPLOAD, True) if uploads else (DOWNLOAD, False)
@@ -499,12 +501,14 @@ _PART_SUFFIX = re.compile(r"(\.part\d+)?\.tar$", re.IGNORECASE)
 
 
 def _remote_archive_holds_more(archive: ArchiveFolderExpectation, remote: dict[str, FileRecord]) -> bool:
-    """Whether the archive on QRIScloud may hold files this computer no longer has.
+    """Whether the archive on QRIScloud looks bigger than the one an upload would write now.
 
     Uses only the listing: inventories are written from the members, one line
-    each, so longer inventories on QRIScloud than the ones an upload would write
-    now mean files were removed here (or replaced by fewer). No inventory at all
-    means it cannot be checked, which counts as "may".
+    each, so longer inventories on QRIScloud usually mean files were removed
+    here. It only sees a net loss of lines: a folder refilled with as many new
+    files looks the same, which is why every archive replacement needs a
+    decision anyway. No inventory at all means it cannot be checked, which
+    counts as "may".
     """
     prefix = f"{archive.relative_folder}/" if archive.relative_folder else ""
     stems = set()

@@ -408,15 +408,22 @@ def test_new_files_after_deleting_an_archived_folder_do_not_replace_its_archive(
     assert row.status == SyncStatus.ARCHIVE_SHRUNK and not row.checked
 
 
-def test_added_files_still_rebuild_the_archive_as_before(tmp_path: Path) -> None:
+def test_every_archive_replacement_is_a_decision(tmp_path: Path) -> None:
     root = _big_photo_folder(tmp_path)
     remote = _uploaded_listing(scan_local_for_sync(root))
-    (root / "photos" / "IMG_9999.jpg").write_bytes(b"z" * 20_000)
+    (root / "photos" / "IMG_9999.jpg").write_bytes(b"z" * 20_000)  # Added: rebuilding is safe.
 
     scan = scan_local_for_sync(root)
     row = _by_path(build_sync_plan(scan.records, remote, scan.archives))["photos"]
+    assert row.status == SyncStatus.ARCHIVE_CHANGED and not row.checked
 
-    assert row.status == SyncStatus.ARCHIVE_CHANGED and row.checked
+    for path in (root / "photos").iterdir():  # Emptied and refilled with more files than before.
+        path.unlink()
+    for index in range(100):
+        (root / "photos" / f"NEW_{index:04d}.jpg").write_bytes(b"n" * 30_000)
+    scan = scan_local_for_sync(root)
+    row = _by_path(build_sync_plan(scan.records, remote, scan.archives))["photos"]
+    assert row.status in (SyncStatus.ARCHIVE_CHANGED, SyncStatus.ARCHIVE_SHRUNK) and not row.checked
 
 
 def test_a_full_local_copy_still_compares_as_up_to_date(tmp_path: Path) -> None:
@@ -452,5 +459,20 @@ def test_the_window_guards_an_archive_that_would_lose_files(tmp_path: Path) -> N
     dialog.model.update_rows([row], checked=True)  # Ticked on purpose: warned, and No is the default.
     assert "LOST from QRIScloud" in dialog.confirmation_text()
     assert "Nothing is deleted" not in dialog.confirmation_text()
-    assert "not on this computer" in dialog.warning_label.text()
+    assert "will be replaced" in dialog.warning_label.text()
+    dialog.close()
+
+
+def test_replacing_an_archive_needs_the_typed_word(monkeypatch, tmp_path: Path) -> None:
+    from PySide6.QtWidgets import QInputDialog
+
+    root = _big_photo_folder(tmp_path)
+    remote = _uploaded_listing(scan_local_for_sync(root))
+    (root / "photos" / "IMG_0000.jpg").unlink()
+    scan = scan_local_for_sync(root)
+    dialog = _dialog(build_sync_plan(scan.records, remote, scan.archives))
+    dialog.model.update_rows([0], checked=True)
+    for typed, expected in ((("yes", True), False), (("replace", True), False), (("REPLACE", False), False), (("REPLACE", True), True)):
+        monkeypatch.setattr(QInputDialog, "getText", lambda *_a, typed=typed, **_k: typed)
+        assert dialog._ask_confirmation() is expected
     dialog.close()
