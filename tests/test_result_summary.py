@@ -202,3 +202,9 @@ def test_a_rejected_key_opens_setup(monkeypatch, tmp_path) -> None:
     window.result_button.click()
     assert opened == [True]
     window.close()
+
+
+def test_dry_run_leftovers() -> None:
+    assert summarize_result("Packaged upload dry run", 12, "").next_step is NextStep.RUN_AGAIN
+    assert summarize_result("Dry run", 24, "").advice.endswith("checked.")
+    assert "tape" not in summarize_result("Compare download", 30, "").advice

@@ -47,7 +47,7 @@ def summarize_result(label: str, code: int, output: str) -> ResultSummary:
     several_phases = "packaged" in label_lower or "synchronise" in label_lower
     # Packaged uploads build archives again on a rerun, so Synchronise (which
     # skips what is already there) is the way to finish them.
-    again = NextStep.SYNCHRONISE if several_phases else NextStep.RUN_AGAIN
+    again = NextStep.SYNCHRONISE if several_phases and not dry else NextStep.RUN_AGAIN
     if dry:
         kept, again_words = "", "Nothing was changed. Run the comparison again."
     elif again is NextStep.SYNCHRONISE:
@@ -87,7 +87,8 @@ def summarize_result(label: str, code: int, output: str) -> ResultSummary:
         return ResultSummary(
             Outcome.WARNING,
             f"{label} finished. Some files disappeared while it ran.",
-            "This is normal for a folder in use. Everything still there was copied.",
+            "This is normal for a folder in use. Everything still there was "
+            + ("checked." if dry else "copied."),
         )
     if code == 23:
         return ResultSummary(
@@ -106,7 +107,7 @@ def summarize_result(label: str, code: int, output: str) -> ResultSummary:
         )
     if code in CONNECTION_DROPPED_CODES:
         advice = f"{kept}{again_words}"
-        if code == 30 and "download" in label_lower:
+        if code == 30 and "download" in label_lower and not dry:
             advice += " If the files are on tape, recall them first (Tape status and recall)."
         return ResultSummary(
             Outcome.FAILED,
