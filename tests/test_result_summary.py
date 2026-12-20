@@ -15,10 +15,27 @@ def test_a_finished_transfer_counts_the_files_of_every_receipt_phase() -> None:
         "Receipt checksums: 1,200 of 1,200 files\n"
         "Receipt checksums: 3 of 3 files\n"
     )
-    result = summarize_result("Packaged upload", 0, log)
+    result = summarize_result("Upload", 0, log)
     assert result.outcome is Outcome.DONE
-    assert result.headline == "Packaged upload finished. 1,203 file(s) copied."
+    assert result.headline == "Upload finished. 1,203 file(s) copied."
     assert result.next_step is NextStep.NONE
+
+
+def test_batched_runs_give_no_count_because_early_batches_scroll_out_of_the_log() -> None:
+    log = "Receipt checksums: 3 of 3 files\n"
+    assert summarize_result("Packaged upload", 0, log).headline == "Packaged upload finished."
+    assert summarize_result("Synchronise: download", 0, log).headline == "Synchronise: download finished."
+
+
+def test_a_failed_comparison_does_not_talk_about_copied_files() -> None:
+    for code in (130, 12, 23):
+        advice = summarize_result("Compare download", code, "").advice
+        assert "copied" not in advice and "Nothing was changed" in advice, code
+
+
+def test_an_old_refused_key_early_in_the_log_does_not_decide_the_message() -> None:
+    log = "Permission denied (publickey).\n" + "x" * 5000
+    assert summarize_result("Upload", 12, log).next_step is NextStep.RUN_AGAIN
 
 
 def test_nothing_to_copy_and_dry_runs_say_so() -> None:
@@ -150,7 +167,7 @@ def test_the_end_of_a_chain_is_reported_once(monkeypatch, tmp_path) -> None:
     window._start_worker(_QuickWorker(0), "Synchronise: upload", after_finish=start_download, show_result=True)
     _wait_until_idle(window)
 
-    assert window.result_label.text() == "Synchronise: download finished. 4 file(s) copied."
+    assert window.result_label.text() == "Synchronise: download finished."
     window.close()
 
 

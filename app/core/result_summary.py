@@ -40,25 +40,33 @@ STOPPED_CODE = 130
 
 def summarize_result(label: str, code: int, output: str) -> ResultSummary:
     """Explain how *label* ended with exit *code*; *output* is the end of its log."""
-    lowered = output.lower()
+    # Only the last lines: an earlier, retried failure must not decide the message.
+    lowered = output[-3000:].lower()
     label_lower = label.lower()
+    dry = "dry run" in label_lower or "compare" in label_lower
+    several_phases = "packaged" in label_lower or "synchronise" in label_lower
     # Packaged uploads build archives again on a rerun, so Synchronise (which
     # skips what is already there) is the way to finish them.
-    again = NextStep.SYNCHRONISE if ("packaged" in label_lower or "synchronise" in label_lower) else NextStep.RUN_AGAIN
-    again_words = "Synchronise sends only what is missing." if again is NextStep.SYNCHRONISE else (
-        "Running it again carries on from there."
-    )
+    again = NextStep.SYNCHRONISE if several_phases else NextStep.RUN_AGAIN
+    if dry:
+        kept, again_words = "", "Nothing was changed. Run the comparison again."
+    elif again is NextStep.SYNCHRONISE:
+        kept, again_words = "Files already copied are kept. ", "Synchronise sends only what is missing."
+    else:
+        kept, again_words = "Files already copied are kept. ", "Running it again carries on from there."
     if code == 0:
-        if "dry run" in label_lower or "compare" in label_lower:
+        if dry:
             return ResultSummary(
                 Outcome.DONE, f"{label} finished. Nothing was changed.", "The log lists what would be copied."
             )
-        return ResultSummary(Outcome.DONE, f"{label} finished.{_file_count(output)}")
+        # A packaged upload or Synchronise logs one receipt line per batch, and
+        # the early ones may have scrolled out of the log, so no count there.
+        return ResultSummary(Outcome.DONE, f"{label} finished.{'' if several_phases else _file_count(output)}")
     if code == STOPPED_CODE:
         return ResultSummary(
             Outcome.WARNING,
             f"{label} was stopped.",
-            f"Files already copied are kept. {again_words}",
+            f"{kept}{again_words}",
             again,
         )
     if "permission denied (publickey" in lowered:
@@ -72,7 +80,7 @@ def summarize_result(label: str, code: int, output: str) -> ResultSummary:
         return ResultSummary(
             Outcome.FAILED,
             f"{label} stopped: the destination is full.",
-            f"Free some space (or ask for more quota). Files already copied are kept. {again_words}",
+            f"Free some space (or ask for more quota). {kept}{again_words}",
             again,
         )
     if code == 24:
@@ -84,20 +92,20 @@ def summarize_result(label: str, code: int, output: str) -> ResultSummary:
     if code == 23:
         return ResultSummary(
             Outcome.WARNING,
-            f"{label} finished, but some files or folders were not copied.",
-            "The log names them. Usually a file was open, unreadable or changed while it was copied. "
+            f"{label} finished, but some files or folders were not " + ("checked." if dry else "copied."),
+            "The log names them. Usually a file was open, unreadable or changed while it ran. "
             f"{again_words}",
             again,
         )
     if code == NO_HOST_CODE:
         return ResultSummary(
             Outcome.FAILED,
-            "QRIScloud did not answer.",
-            f"Check the network or VPN. {again_words}",
+            "No QRIScloud host could be reached.",
+            f"Check the network or VPN; the log gives the reason. {again_words}",
             again,
         )
     if code in CONNECTION_DROPPED_CODES:
-        advice = f"Files already copied are kept. {again_words}"
+        advice = f"{kept}{again_words}"
         if code == 30 and "download" in label_lower:
             advice += " If the files are on tape, recall them first (Tape status and recall)."
         return ResultSummary(
