@@ -315,3 +315,19 @@ def test_collection_copy_treats_data_and_qrisdata_as_one_collection() -> None:
         collection_copy_destinations(["/data/Q0101/a"], "/QRISdata/Q0101/a/sub")
     with pytest.raises(ValueError, match="both in Q0101"):
         collection_copy_destinations(["/QRISdata/q0101/a"], "/data/Q0101")
+
+
+def test_qriscloud_connections_never_fall_back_to_a_password_login() -> None:
+    from app.core.remote_dirs import build_remote_ssh_base
+    from app.core.rsync_command import build_ssh_transport
+    from app.core.ssh_test import build_ssh_test_command
+
+    profile = Profile(name="A", username="me", collection_id="Q9560", remote_path="/data/Q9560")
+    ssh = r"C:\msys64\usr\bin\ssh.exe"
+
+    assert "PreferredAuthentications=publickey" in build_ssh_transport(profile, ssh_path=ssh, batch_mode=False)
+    assert "PreferredAuthentications=publickey" in build_ssh_test_command(profile, ssh_path=ssh, batch_mode=False)
+    assert "PreferredAuthentications=publickey" in build_remote_ssh_base(profile, ssh_path=ssh, batch_mode=False)
+    assert "PreferredAuthentications=publickey" not in build_remote_ssh_base(
+        profile, ssh_path=ssh, batch_mode=False, key_only=False
+    )

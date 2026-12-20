@@ -54,6 +54,8 @@ def test_submit_command_uploads_two_files_and_runs_sbatch(tmp_path) -> None:
     assert "uqjsmith@bunya.rcc.uq.edu.au" in command
     assert "NumberOfPasswordPrompts=1" in command  # one MFA attempt per click
     assert "BatchMode=yes" not in command
+    # Bunya asks for an MFA code after the key, so it must not be key-only.
+    assert "PreferredAuthentications=publickey" not in command
     remote = command[-1]
     assert remote == (
         "mkdir -p '/scratch/user/uqjsmith/my jobs' && cd '/scratch/user/uqjsmith/my jobs' && "

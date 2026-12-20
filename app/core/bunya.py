@@ -91,7 +91,7 @@ def build_bunya_submit_command(
         f"cat > {shlex.quote(list_name)} && "
         f"sbatch {shlex.quote(script_name)}"
     )
-    base = build_remote_ssh_base(settings.profile(), ssh_path=ssh_path, batch_mode=False)
+    base = build_remote_ssh_base(settings.profile(), ssh_path=ssh_path, batch_mode=False, key_only=False)
     # One try at each prompt, so a wrong code does not trigger repeated MFA pushes.
     return [base[0], "-o", "NumberOfPasswordPrompts=1", *base[1:], remote]
 
@@ -165,7 +165,7 @@ def build_job_status_command(settings: BunyaSettings, job: BunyaJob, ssh_path: s
         f"echo '@@COUNTS'; grep -c '^OK' {done} 2>/dev/null; grep -c '^FAILED' {done} 2>/dev/null; "
         f"echo '@@LOG'; tail -n 15 {log} 2>/dev/null"
     )
-    base = build_remote_ssh_base(settings.profile(), ssh_path=ssh_path, batch_mode=False)
+    base = build_remote_ssh_base(settings.profile(), ssh_path=ssh_path, batch_mode=False, key_only=False)
     return [base[0], "-o", "NumberOfPasswordPrompts=1", *base[1:], remote]
 
 

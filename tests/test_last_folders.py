@@ -258,3 +258,50 @@ def test_folders_of_deleted_profiles_are_not_saved(monkeypatch, tmp_path) -> Non
     window.closeEvent(QCloseEvent())
 
     assert set(load_last_folders()) == {"A"}
+
+
+def _key_profile_window(monkeypatch, tmp_path, opens):
+    """A window whose profile has a key file; *opens* decides which passphrases unlock it."""
+    key = tmp_path / "key"
+    key.write_text("PRIVATE", encoding="utf-8")
+    window = _window(monkeypatch, tmp_path)
+    window.profiles = [
+        Profile(name="A", username="me", collection_id="Q9560", remote_path="/data/Q9560", ssh_key_path=str(key))
+    ]
+    window._load_profile_combo("A")
+    monkeypatch.setattr("app.gui.main_window.is_executable_file", lambda _path: True)
+    monkeypatch.setattr("app.gui.main_window.passphrase_opens_key", lambda _key, passphrase, _keygen: opens(passphrase))
+    asked: list[str] = []
+    warnings: list[str] = []
+    monkeypatch.setattr(QMessageBox, "warning", lambda *args, **kwargs: warnings.append(args[2]))
+    return window, asked, warnings
+
+
+def test_a_key_without_a_passphrase_is_never_asked_for_one(monkeypatch, tmp_path) -> None:
+    window, asked, _warnings = _key_profile_window(monkeypatch, tmp_path, opens=lambda passphrase: passphrase == "")
+    monkeypatch.setattr(window, "_ask_passphrase", lambda profile: asked.append("asked") or "x")
+
+    assert window._get_session_passphrase(window.current_profile()) == ""
+    assert asked == []
+
+
+def test_a_passphrase_that_does_not_unlock_the_key_never_reaches_qriscloud(monkeypatch, tmp_path) -> None:
+    window, _asked, warnings = _key_profile_window(monkeypatch, tmp_path, opens=lambda passphrase: passphrase == "right one")
+    answers = iter(["six words typed as the qsac", "right one"])
+    monkeypatch.setattr(window, "_ask_passphrase", lambda profile: next(answers))
+    profile = window.current_profile()
+
+    assert window._get_session_passphrase(profile) is None
+    assert "QSAC" in warnings[0]
+    # Not remembered: the next connection asks again.
+    assert window._get_session_passphrase(profile) == "right one"
+    assert window._get_session_passphrase(profile) == "right one"
+    assert len(warnings) == 1
+
+
+def test_a_blank_answer_for_a_key_with_a_passphrase_is_refused_locally(monkeypatch, tmp_path) -> None:
+    window, _asked, warnings = _key_profile_window(monkeypatch, tmp_path, opens=lambda passphrase: passphrase == "right one")
+    monkeypatch.setattr(window, "_ask_passphrase", lambda profile: "")
+
+    assert window._get_session_passphrase(window.current_profile()) is None
+    assert "Make a new key instead" in warnings[0]

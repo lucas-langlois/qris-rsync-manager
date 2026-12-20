@@ -38,6 +38,12 @@ SSH_KEEPALIVE_OPTIONS = [
     "ServerAliveCountMax=10",
 ]
 
+# QRIScloud connections log in with the key only. Without this, a key that will
+# not unlock falls back to a password login: the QSAC typed into the passphrase
+# box then logs in (seen on 20 Dec 2026), and every typo is a failed password
+# attempt toward the ten-minute lockout.
+KEY_ONLY_OPTIONS = ["-o", "PreferredAuthentications=publickey"]
+
 DRY_RUN_COMPARE_OPTIONS = [
     "--itemize-changes",
 ]
@@ -79,6 +85,7 @@ def build_ssh_transport(profile: Profile, ssh_path: str | None = None, batch_mod
         "-p",
         str(clean.ssh_port),
         *SSH_KEEPALIVE_OPTIONS,
+        *KEY_ONLY_OPTIONS,
         *ssh_host_key_options(source_executable),
     ]
     if batch_mode:
