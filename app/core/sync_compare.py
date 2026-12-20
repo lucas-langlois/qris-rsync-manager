@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 import shlex
 import os
 import stat as stat_module
@@ -310,6 +311,8 @@ class SyncStatus(str, Enum):
     CONFLICT = "Different size, same time"
     ARCHIVE_NEW = "Folder to archive"
     ARCHIVE_CHANGED = "Archive out of date"
+    # The archive on QRIScloud lists more than this computer has: replacing it would lose files.
+    ARCHIVE_SHRUNK = "Archive on QRIScloud has files not here"
     REMOTE_ARCHIVE = "Archive only on QRIScloud"
 
 
@@ -336,7 +339,12 @@ class SyncItem:
 
     @property
     def allowed_directions(self) -> tuple[str, ...]:
-        if self.status in (SyncStatus.LOCAL_ONLY, SyncStatus.ARCHIVE_NEW, SyncStatus.ARCHIVE_CHANGED):
+        if self.status in (
+            SyncStatus.LOCAL_ONLY,
+            SyncStatus.ARCHIVE_NEW,
+            SyncStatus.ARCHIVE_CHANGED,
+            SyncStatus.ARCHIVE_SHRUNK,
+        ):
             return (UPLOAD,)
         if self.status in (SyncStatus.REMOTE_ONLY, SyncStatus.REMOTE_ARCHIVE):
             return (DOWNLOAD,)
@@ -395,6 +403,8 @@ def default_action(status: SyncStatus, mode: str) -> tuple[str, bool]:
         return DOWNLOAD, downloads
     if status == SyncStatus.REMOTE_ARCHIVE:
         return DOWNLOAD, False
+    if status == SyncStatus.ARCHIVE_SHRUNK:
+        return UPLOAD, False
     if status == SyncStatus.LOCAL_NEWER:
         return (UPLOAD, True) if uploads else (DOWNLOAD, False)
     if status == SyncStatus.REMOTE_NEWER:
@@ -452,7 +462,10 @@ def build_sync_plan(
         if matching == len(archive.parts):
             identical_archives += 1
             continue
-        status = SyncStatus.ARCHIVE_CHANGED if present else SyncStatus.ARCHIVE_NEW
+        if present:
+            status = SyncStatus.ARCHIVE_SHRUNK if _remote_archive_holds_more(archive, remote) else SyncStatus.ARCHIVE_CHANGED
+        else:
+            status = SyncStatus.ARCHIVE_NEW
         items.append(SyncItem(path=archive.relative_folder, status=status, archive=archive))
 
     for path in sorted(set(local) | set(remote), key=str.casefold):
@@ -480,6 +493,39 @@ def build_sync_plan(
     plan = SyncPlan(items, identical_files, identical_archives)
     plan.apply_mode(mode)
     return plan
+
+
+_PART_SUFFIX = re.compile(r"(\.part\d+)?\.tar$", re.IGNORECASE)
+
+
+def _remote_archive_holds_more(archive: ArchiveFolderExpectation, remote: dict[str, FileRecord]) -> bool:
+    """Whether the archive on QRIScloud may hold files this computer no longer has.
+
+    Uses only the listing: inventories are written from the members, one line
+    each, so longer inventories on QRIScloud than the ones an upload would write
+    now mean files were removed here (or replaced by fewer). No inventory at all
+    means it cannot be checked, which counts as "may".
+    """
+    prefix = f"{archive.relative_folder}/" if archive.relative_folder else ""
+    stems = set()
+    for part in archive.parts:
+        for name in (part.archive_name, part.legacy_archive_name):
+            if name:
+                stems.add(_PART_SUFFIX.sub("", name).casefold())
+    # Per name: a folder archived under both the current and the pre-1.3.3 name has two sets.
+    inventory_bytes = dict.fromkeys(stems, 0)
+    for path, record in remote.items():
+        if not path.startswith(prefix) or "/" in path[len(prefix):]:
+            continue
+        name = path[len(prefix):].casefold()
+        if not name.endswith(".tar.inventory.txt"):
+            continue
+        stem = _PART_SUFFIX.sub("", name[: -len(".inventory.txt")])
+        if stem in inventory_bytes:
+            inventory_bytes[stem] += record.size
+    if not any(inventory_bytes.values()):
+        return True
+    return max(inventory_bytes.values()) > sum(part.inventory_size for part in archive.parts)
 
 
 def _is_receipt_path(path: str) -> bool:

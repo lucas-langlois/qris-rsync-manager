@@ -552,8 +552,25 @@ Automatic archives are handled the same way as **Upload folder**:
   counted as "already the same".
 - If any file in the folder changed, the row says **Archive out of date** and
   uploading rebuilds the archive.
-- Archives that exist only on QRIScloud start unticked. Downloading one copies
-  the `.tar`; the app does not unpack it.
+- If the archive on QRIScloud lists more than this computer now has (some
+  archived files were deleted here, or the folder was emptied and refilled),
+  the row says **Archive on QRIScloud has files not here** and shows
+  **? Check**, unticked. Uploading it would replace the archive with a smaller
+  one and lose those files from QRIScloud, so **Tick all** leaves it alone and
+  the confirmation warns, with **No** as the default. The check compares the
+  sizes of the `.inventory.txt` files in the listing; it reads nothing on
+  QRIScloud. Put new files in a new folder instead.
+- Archives that exist only on QRIScloud start unticked, are left out of
+  **Tick all**, and are counted at the top ("2 archive(s) kept only on
+  QRIScloud"). Downloading one copies the `.tar`; the app does not unpack it.
+
+**Keeping raw data only on QRIScloud.** To archive a folder (for example raw
+imagery), send it, check the result line, then delete it on this computer.
+Later comparisons list its archives as kept only on QRIScloud and never
+download them unless you tick them. Do not put new files back into a folder
+with the same name: use a new folder name. **Upload folder** does not compare
+first, so it can still replace an archive; use **Send** for folders already
+archived on QRIScloud.
 
 Nothing is ever deleted on either side. Files that exist on only one side are
 copied across or left alone.

@@ -75,7 +75,16 @@ STATUS_HELP = {
     SyncStatus.ARCHIVE_NEW: "Many files of one type: uploaded as one .tar archive.",
     SyncStatus.ARCHIVE_CHANGED: "Files changed since this folder was archived. Upload rebuilds the archive.",
     SyncStatus.REMOTE_ARCHIVE: "Archive on QRIScloud only. Downloading copies the .tar; it is not unpacked.",
+    SyncStatus.ARCHIVE_SHRUNK: (
+        "The archive on QRIScloud lists files that are no longer on this computer. Uploading would "
+        "replace it with a smaller archive, and those files would be lost from QRIScloud. "
+        "Leave it unticked, and put new files in a new folder."
+    ),
 }
+
+# Rows that need a person's decision: they start unticked and Tick all leaves them alone.
+NEEDS_DECISION = (SyncStatus.CONFLICT, SyncStatus.ARCHIVE_SHRUNK)
+NOT_TICKED_BY_TICK_ALL = (SyncStatus.ARCHIVE_SHRUNK, SyncStatus.REMOTE_ARCHIVE)
 
 
 def _when(timestamp: float | None) -> str:
@@ -144,7 +153,7 @@ class SyncTableModel(QAbstractTableModel):
             return QBrush(DARK_TEXT if item.checked else UNTICKED_TEXT)
         if role == Qt.FontRole and column == COL_ACTION:
             font = QFont()
-            font.setBold(item.checked or item.status == SyncStatus.CONFLICT)
+            font.setBold(item.checked or item.status in NEEDS_DECISION)
             return font
         if role == Qt.TextAlignmentRole and column in (COL_LOCAL_SIZE, COL_REMOTE_SIZE):
             return int(Qt.AlignRight | Qt.AlignVCenter)
@@ -178,7 +187,7 @@ class SyncTableModel(QAbstractTableModel):
     def _action_colours(item: SyncItem) -> tuple[QColor, QColor]:
         if item.checked:
             return (UPLOAD_COLOUR, UPLOAD_TEXT) if item.direction == UPLOAD else (DOWNLOAD_COLOUR, DOWNLOAD_TEXT)
-        if item.status == SyncStatus.CONFLICT:
+        if item.status in NEEDS_DECISION:
             return CONFLICT_COLOUR, CONFLICT_TEXT
         return SKIP_COLOUR, UNTICKED_TEXT
 
@@ -200,7 +209,7 @@ class SyncTableModel(QAbstractTableModel):
         if column == COL_ACTION:
             if item.checked:
                 return "↑ Upload" if item.direction == UPLOAD else "↓ Download"
-            return "? Check" if item.status == SyncStatus.CONFLICT else "Skip"
+            return "? Check" if item.status in NEEDS_DECISION else "Skip"
         if column == COL_STATUS:
             return ("On tape · " if item.remote and item.remote.on_tape else "") + item.status.value
         return ""
@@ -280,7 +289,7 @@ def shows(show: str, item: SyncItem) -> bool:
     if show == SHOW_DOWNLOADS:
         return item.checked and item.direction == DOWNLOAD
     if show == SHOW_CHECK:
-        return item.status == SyncStatus.CONFLICT or (item.checked and item.replaces_newer)
+        return item.status in NEEDS_DECISION or (item.checked and item.replaces_newer)
     if show == SHOW_TAPE:
         return item.remote is not None and item.remote.on_tape
     return True
@@ -456,6 +465,13 @@ class SynchronizeDialog(QDialog):
     def _counts_text(self) -> str:
         same = self.plan.identical_files + self.plan.identical_archives
         parts = [f"{len(self.plan.items):,} difference(s)", f"{same:,} already the same"]
+        kept = [
+            item for item in self.plan.items
+            if item.status == SyncStatus.REMOTE_ARCHIVE and item.path.casefold().endswith(".tar")
+        ]
+        if kept:
+            size = format_bytes(sum(item.remote.size for item in kept if item.remote))
+            parts.append(f"{len(kept):,} archive(s) kept only on QRIScloud ({size}), not downloaded")
         return "<br>".join(parts)
 
     def _tape_banner(self) -> QFrame:
@@ -554,6 +570,10 @@ class SynchronizeDialog(QDialog):
     def proxy_text_changed(self, text: str) -> None:
         self.proxy.set_text(text)
 
+    def shrunk_archives(self) -> list[SyncItem]:
+        """Ticked archive rows whose upload would drop files from QRIScloud."""
+        return [item for item in self.plan.chosen(UPLOAD) if item.status == SyncStatus.ARCHIVE_SHRUNK]
+
     def tape_downloads(self) -> list[SyncItem]:
         """Ticked downloads whose QRIScloud copy is on tape."""
         return [item for item in self.plan.chosen(DOWNLOAD) if item.remote is not None and item.remote.on_tape]
@@ -604,6 +624,9 @@ class SynchronizeDialog(QDialog):
     def _bulk(self, *, checked: bool | None = None, direction: str | None = None, all_rows: bool = False) -> None:
         if all_rows:
             rows = [self.proxy.mapToSource(self.proxy.index(row, 0)).row() for row in range(self.proxy.rowCount())]
+            if checked:
+                # Never tick a whole archive download, or an archive that would lose files, in bulk.
+                rows = [row for row in rows if self.plan.items[row].status not in NOT_TICKED_BY_TICK_ALL]
         else:
             rows = self._selected_source_rows()
         if not rows:
@@ -658,6 +681,12 @@ class SynchronizeDialog(QDialog):
             warnings.append(f"⚠ {len(newer):,} ticked file(s) will replace a newer copy.")
         if conflicts:
             warnings.append(f"⚠ {conflicts:,} ticked file(s) differ in size but have the same time.")
+        shrunk = self.shrunk_archives()
+        if shrunk:
+            warnings.append(
+                f"⚠ {len(shrunk):,} ticked archive(s) on QRIScloud hold files that are not on this computer. "
+                "Uploading replaces them, and those files are lost from QRIScloud."
+            )
         self.warning_label.setText("  ".join(warnings))
         self.warning_label.setVisible(bool(warnings))
         tape = self.tape_downloads()
@@ -719,15 +748,26 @@ class SynchronizeDialog(QDialog):
             tape = self.tape_downloads()
             if tape:
                 lines.append(f"    {len(tape):,} of them are on tape and wait for a recall (can take hours).")
+        shrunk = self.shrunk_archives()
+        if shrunk:
+            lines.append(
+                f"\n⚠ {len(shrunk):,} archive(s) on QRIScloud hold files that are not on this computer. "
+                "They will be replaced by smaller archives, and those files will be LOST from QRIScloud."
+            )
         newer = sum(1 for item in (*uploads, *downloads) if item.replaces_newer)
         if newer:
             lines.append(f"\n⚠ {newer:,} of the replaced file(s) are newer than the copy replacing them.")
-        lines.append("\nNothing is deleted on either side.")
+        if not shrunk:
+            lines.append("\nNothing is deleted on either side.")
         return "\n".join(lines)
 
     def _ask_confirmation(self) -> bool:
+        # No is the default when archived files would be lost, so Enter cannot do it.
+        default = QMessageBox.No if self.shrunk_archives() else QMessageBox.Yes
         return (
-            QMessageBox.question(self, "Start synchronising?", self.confirmation_text(), QMessageBox.Yes | QMessageBox.No)
+            QMessageBox.question(
+                self, "Start synchronising?", self.confirmation_text(), QMessageBox.Yes | QMessageBox.No, default
+            )
             == QMessageBox.Yes
         )
 

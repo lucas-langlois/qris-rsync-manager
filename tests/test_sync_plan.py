@@ -353,3 +353,104 @@ def test_stripes_follow_the_view_and_edited_rows_stay_visible() -> None:
     dialog.model.toggle_direction(dialog.proxy.mapToSource(dialog.proxy.index(0, 0)).row())
     assert dialog.proxy.rowCount() == shown  # Not refiltered while editing.
     dialog.close()
+
+
+def _uploaded_listing(scan) -> dict[str, FileRecord]:
+    """Build the real archives for *scan* and list them as QRIScloud would."""
+    package = build_upload_package(scan.plan)
+    try:
+        listing = {}
+        for path in package.payload_dir.rglob("*"):
+            if path.is_file():
+                relative = path.relative_to(package.payload_dir).as_posix()
+                listing[relative] = FileRecord(relative, path.stat().st_size, path.stat().st_mtime)
+        return listing
+    finally:
+        package.cleanup()
+
+
+def _big_photo_folder(tmp_path: Path, count: int = 80) -> Path:
+    root = tmp_path / "survey"
+    photos = root / "photos"
+    photos.mkdir(parents=True)
+    for index in range(count):
+        path = photos / f"IMG_{index:04d}.jpg"
+        path.write_bytes(bytes([index % 251]) * 20_000)
+        os.utime(path, (1_700_000_000 + index, 1_700_000_000 + index))
+    return root
+
+
+def test_an_archive_holding_files_deleted_here_is_never_replaced_by_default(tmp_path: Path) -> None:
+    root = _big_photo_folder(tmp_path)
+    remote = _uploaded_listing(scan_local_for_sync(root))
+    for index in range(20):  # Free space: delete some images after the upload.
+        (root / "photos" / f"IMG_{index:04d}.jpg").unlink()
+
+    scan = scan_local_for_sync(root)
+    for mode in (MODE_BOTH, MODE_UPLOAD):
+        row = _by_path(build_sync_plan(scan.records, remote, scan.archives, mode=mode))["photos"]
+        assert row.status == SyncStatus.ARCHIVE_SHRUNK
+        assert not row.checked and row.allowed_directions == (UPLOAD,)
+
+
+def test_new_files_after_deleting_an_archived_folder_do_not_replace_its_archive(tmp_path: Path) -> None:
+    root = _big_photo_folder(tmp_path)
+    remote = _uploaded_listing(scan_local_for_sync(root))
+    for path in (root / "photos").iterdir():
+        path.unlink()
+    for index in range(60):  # New images in a folder of the same name.
+        path = root / "photos" / f"NEW_{index:04d}.jpg"
+        path.write_bytes(b"n" * 5_000)
+
+    scan = scan_local_for_sync(root)
+    row = _by_path(build_sync_plan(scan.records, remote, scan.archives))["photos"]
+
+    assert row.status == SyncStatus.ARCHIVE_SHRUNK and not row.checked
+
+
+def test_added_files_still_rebuild_the_archive_as_before(tmp_path: Path) -> None:
+    root = _big_photo_folder(tmp_path)
+    remote = _uploaded_listing(scan_local_for_sync(root))
+    (root / "photos" / "IMG_9999.jpg").write_bytes(b"z" * 20_000)
+
+    scan = scan_local_for_sync(root)
+    row = _by_path(build_sync_plan(scan.records, remote, scan.archives))["photos"]
+
+    assert row.status == SyncStatus.ARCHIVE_CHANGED and row.checked
+
+
+def test_a_full_local_copy_still_compares_as_up_to_date(tmp_path: Path) -> None:
+    root = _big_photo_folder(tmp_path)
+    scan = scan_local_for_sync(root)
+    plan = build_sync_plan(scan.records, _uploaded_listing(scan), scan.archives)
+    assert plan.items == [] and plan.identical_archives == 1
+
+
+def test_the_window_guards_an_archive_that_would_lose_files(tmp_path: Path) -> None:
+    from app.gui.sync_dialog import COL_ACTION, SHOW_CHECK
+
+    root = _big_photo_folder(tmp_path)
+    remote = _uploaded_listing(scan_local_for_sync(root))
+    remote["old/run1_tif.tar"] = FileRecord("old/run1_tif.tar", 5_000_000_000, 1.6e9)
+    remote["old/run1_tif.tar.inventory.txt"] = FileRecord("old/run1_tif.tar.inventory.txt", 9_000, 1.6e9)
+    for index in range(20):
+        (root / "photos" / f"IMG_{index:04d}.jpg").unlink()
+    scan = scan_local_for_sync(root)
+    dialog = _dialog(build_sync_plan(scan.records, remote, scan.archives))
+    rows = _by_path(dialog.plan)
+    row = list(dialog.plan.items).index(rows["photos"])
+
+    assert dialog.model.data(dialog.model.index(row, COL_ACTION)) == "? Check"
+    assert "1 archive(s) kept only on QRIScloud" in dialog._counts_text()
+    dialog.proxy.set_show(SHOW_CHECK)
+    assert dialog.proxy.rowCount() == 1
+    dialog.proxy.set_show("all")
+
+    dialog._bulk(checked=True, all_rows=True)  # Tick all leaves both archives alone.
+    assert not rows["photos"].checked and not rows["old/run1_tif.tar"].checked
+
+    dialog.model.update_rows([row], checked=True)  # Ticked on purpose: warned, and No is the default.
+    assert "LOST from QRIScloud" in dialog.confirmation_text()
+    assert "Nothing is deleted" not in dialog.confirmation_text()
+    assert "not on this computer" in dialog.warning_label.text()
+    dialog.close()
