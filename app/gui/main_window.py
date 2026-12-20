@@ -13,8 +13,8 @@ from datetime import datetime
 from dataclasses import replace
 from pathlib import Path
 
-from PySide6.QtCore import QDir, QObject, QStandardPaths, QThread, QTimer, Qt, Signal, Slot
-from PySide6.QtGui import QTextCursor
+from PySide6.QtCore import QDir, QObject, QStandardPaths, QThread, QTimer, Qt, QUrl, Signal, Slot
+from PySide6.QtGui import QDesktopServices, QTextCursor
 from PySide6.QtWidgets import (
     QApplication,
     QComboBox,
@@ -73,7 +73,7 @@ from app.core.file_scan import FolderScan, scan_folder
 from app.core.local_delete import LocalDeleteResult, delete_local_paths
 from app.core.local_move import move_local_paths, plan_local_moves
 from app.core.medici import build_recall_medici_files_command, medici_path_for_remote_path
-from app.core.paths import detect_ssh, is_executable_file, write_rsync_file_list
+from app.core.paths import detect_ssh, is_executable_file, logs_dir, write_rsync_file_list
 from app.core.profiles import (
     Profile,
     adapt_profile_to_this_computer,
@@ -88,6 +88,7 @@ from app.core.profiles import (
     upsert_profile,
 )
 from app.core.progress import parse_rsync_progress
+from app.core.result_summary import NextStep, Outcome, ResultSummary, summarize_result
 from app.core.receipt_recorder import (
     ReceiptPlan,
     hash_phase_now,
@@ -1828,6 +1829,8 @@ class MainWindow(QMainWindow):
         self.current_refresh_remote = False
         self.current_remote_cache_invalidations: list[tuple[Profile, str, bool]] = []
         self.current_after_finish = None
+        self.current_show_result = False
+        self.current_run_again = None
         self.current_cleanup = None
         self.current_exit_code: int | None = None
         self._current_operation_id = 0
@@ -1888,6 +1891,22 @@ class MainWindow(QMainWindow):
         banner_layout.addWidget(self.setup_banner_label, stretch=1)
         banner_layout.addWidget(self.setup_fix_button)
         self.setup_banner.hide()
+        # How the last transfer ended, in plain words, with one next step.
+        self.result_banner = QWidget()
+        self.result_banner.setObjectName("resultBanner")
+        self.result_banner.setAttribute(Qt.WA_StyledBackground, True)
+        self.result_label = QLabel()
+        self.result_label.setWordWrap(True)
+        self.result_label.setTextFormat(Qt.PlainText)
+        self.result_button = QPushButton()
+        self.result_button.clicked.connect(self._result_next_step)
+        result_layout = QHBoxLayout(self.result_banner)
+        result_layout.setContentsMargins(10, 6, 10, 6)
+        result_layout.addWidget(self.result_label, stretch=1)
+        result_layout.addWidget(self.result_button)
+        self.result_banner.hide()
+        self._result_step = NextStep.NONE
+        self._result_run_again = None
         self.transfer_progress = QProgressBar()
         self.transfer_progress.setRange(0, 100)
         self.transfer_progress.setValue(0)
@@ -2031,6 +2050,7 @@ class MainWindow(QMainWindow):
         self.stop_button.setMinimumWidth(90)
         progress_row.addWidget(self.stop_button)
         layout.addLayout(progress_row)
+        layout.addWidget(self.result_banner)
 
         layout.addWidget(QLabel("Log"))
         layout.addWidget(self.log_output, stretch=1)
@@ -2240,6 +2260,7 @@ class MainWindow(QMainWindow):
         self._pending_remote_path = None
         self._pending_remote_force = False
         self._cut_clipboard = None
+        self._clear_result()  # Its Run again belongs to the previous profile.
         profile = self.current_profile()
         if profile:
             self.remote_path_edit.setText(start_remote_path(self._last_folders, profile))
@@ -3639,6 +3660,7 @@ class MainWindow(QMainWindow):
                 "Synchronise: download",
                 refresh_local=True,
                 clear_log=loose_list is None and archive_plan is None,
+                show_result=True,
             )
 
         if loose_list is None and archive_plan is None:
@@ -3658,6 +3680,7 @@ class MainWindow(QMainWindow):
             refresh_remote=True,
             remote_cache_invalidations=[(profile, remote_path, True)],
             after_finish=start_downloads,
+            show_result=True,
         )
 
     # Collection ↔ Collection mode -------------------------------------------
@@ -3891,19 +3914,25 @@ class MainWindow(QMainWindow):
                 self.collection_pane.refresh(force=True)
 
         refresh_right = left_to_right and not dry_run
-        self._start_worker(
-            FallbackCommandWorker(
-                profile,
-                command_factory,
-                f"collection_copy{'_dry_run' if dry_run else ''}_{profile.name}",
-                passphrase=passphrase,
-                ssh_path=self.detected_ssh,
-            ),
-            "Compare collection copy" if dry_run else "Collection copy",
-            refresh_remote=refresh_right,
-            remote_cache_invalidations=[(profile, destination, True)] if refresh_right else [],
-            cleanup=None if dry_run else after_copy,
-        )
+
+        def start_copy() -> None:
+            self._start_worker(
+                FallbackCommandWorker(
+                    profile,
+                    command_factory,
+                    f"collection_copy{'_dry_run' if dry_run else ''}_{profile.name}",
+                    passphrase=passphrase,
+                    ssh_path=self.detected_ssh,
+                ),
+                "Compare collection copy" if dry_run else "Collection copy",
+                refresh_remote=refresh_right,
+                remote_cache_invalidations=[(profile, destination, True)] if refresh_right else [],
+                cleanup=None if dry_run else after_copy,
+                show_result=True,
+                run_again=start_copy,
+            )
+
+        start_copy()
         if self.current_worker is not None and not dry_run:
             self._append_log(
                 "Stop closes the SSH connection. The server-side rsync normally stops within seconds, "
@@ -4090,6 +4119,7 @@ class MainWindow(QMainWindow):
                 label,
                 refresh_remote=not dry_run,
                 remote_cache_invalidations=[] if dry_run else [(profile, remote_transfer_path, True)],
+                show_result=True,
             )
             return
         def command_factory(attempt_profile: Profile, is_retry: bool = False) -> list[str]:
@@ -4144,23 +4174,35 @@ class MainWindow(QMainWindow):
         else:
             action = direction
             label = "Download" if direction == "download" else "Upload"
-        self._start_worker(
-            FallbackCommandWorker(
-                profile,
-                command_factory,
-                f"{action}_{profile.name}",
-                passphrase=passphrase,
-                ssh_path=self.detected_ssh,
-                receipt_plan=receipt_plan,
-                receipt_base=receipt_base,
-                resumable=not dry_run,
-            ),
-            label,
-            refresh_remote=direction == "upload" and not dry_run,
-            remote_cache_invalidations=(
-                [(profile, remote_transfer_path, True)] if direction == "upload" and not dry_run else []
-            ),
-        )
+
+        def start_transfer() -> None:
+            # Run again repeats this exact transfer, not what the panes show now.
+            self._start_worker(
+                FallbackCommandWorker(
+                    profile,
+                    command_factory,
+                    f"{action}_{profile.name}",
+                    passphrase=passphrase,
+                    ssh_path=self.detected_ssh,
+                    # A fresh plan each run: a plan collects the phases of one run.
+                    receipt_plan=(
+                        ReceiptPlan(receipt_plan.direction, receipt_plan.local_root, receipt_plan.remote_root)
+                        if receipt_plan
+                        else None
+                    ),
+                    receipt_base=receipt_base,
+                    resumable=not dry_run,
+                ),
+                label,
+                refresh_remote=direction == "upload" and not dry_run,
+                remote_cache_invalidations=(
+                    [(profile, remote_transfer_path, True)] if direction == "upload" and not dry_run else []
+                ),
+                show_result=True,
+                run_again=start_transfer,
+            )
+
+        start_transfer()
         if visible_files_from:
             if selected_local_files_from:
                 self._append_log(f"Uploading {len(selected_local_files):,} selected files.\n")
@@ -4280,18 +4322,22 @@ class MainWindow(QMainWindow):
         after_finish=None,
         cleanup=None,
         clear_log: bool = True,
+        show_result: bool = False,
+        run_again=None,
     ) -> None:
         """Start a background operation.
 
         after_finish is a continuation that Stop cancels. cleanup always runs
         when the operation ends (success, failure or Stop), for refreshing
-        listings that the operation may have changed.
+        listings that the operation may have changed. show_result explains
+        the end in the result row; run_again starts the same operation again.
         """
         if self.current_thread or self.remote_thread or self.compare_thread or self.collection_pane.is_busy():
             QMessageBox.information(self, "Operation running", "Another operation is already running.")
             return
         if clear_log:
             self.log_output.clear()
+        self._clear_result()
         thread = QThread(self)
         worker.moveToThread(thread)
         worker.output.connect(self._append_log)
@@ -4312,6 +4358,8 @@ class MainWindow(QMainWindow):
         self.current_remote_cache_invalidations = list(remote_cache_invalidations or [])
         self.current_after_finish = after_finish
         self.current_cleanup = cleanup
+        self.current_show_result = show_result
+        self.current_run_again = run_again
         self.current_exit_code = None
         self._set_running(True)
         self._reset_transfer_progress(label)
@@ -4366,6 +4414,10 @@ class MainWindow(QMainWindow):
         exit_code = self.current_exit_code if self.current_exit_code is not None else 1
         after_finish = self.current_after_finish
         cleanup = self.current_cleanup
+        show_result = self.current_show_result
+        run_again = self.current_run_again
+        self.current_show_result = False
+        self.current_run_again = None
         self.current_thread = None
         self.current_worker = None
         self.current_label = ""
@@ -4389,18 +4441,24 @@ class MainWindow(QMainWindow):
             # In finally, so an error in a follow-up step never leaves the PC kept awake.
             if self.current_thread is None:
                 # Nothing followed on (Synchronise starts its download from after_finish).
-                self._operation_chain_finished(label, exit_code)
+                self._operation_chain_finished(label, exit_code, show_result, run_again)
 
     # Long operations: tell the user when they end, as they may be away.
     NOTIFY_AFTER_SECONDS = 60
 
-    def _operation_chain_finished(self, label: str, exit_code: int) -> None:
+    def _operation_chain_finished(self, label: str, exit_code: int, show_result: bool = False, run_again=None) -> None:
         set_keep_awake(False)
         self.setWindowTitle("QRIS Rsync Manager")
         started, self._operation_started = self._operation_started, None
+        summary = None
+        if show_result and not self._close_after_stop:
+            summary = summarize_result(label, exit_code, self.log_output.toPlainText()[-20000:])
+            self._show_result(summary, run_again)
         if started is None or time.monotonic() - started < self.NOTIFY_AFTER_SECONDS or self._close_after_stop:
             return
-        if exit_code == 0:
+        if summary is not None:
+            message = summary.headline
+        elif exit_code == 0:
             message = f"{label} finished."
         elif exit_code == 130:
             message = f"{label} was stopped."
@@ -4423,6 +4481,50 @@ class MainWindow(QMainWindow):
             self._tray_hide_timer.setSingleShot(True)
             self._tray_hide_timer.timeout.connect(self._tray_icon.hide)
         self._tray_hide_timer.start(20000)
+
+    _RESULT_COLOURS = {
+        Outcome.DONE: ("#e7f4ea", "#7fb48a", "#1d4d27"),
+        Outcome.WARNING: ("#fff4ce", "#e0b100", "#4d3b00"),
+        Outcome.FAILED: ("#fde7e7", "#d27a7a", "#5c1a1a"),
+    }
+
+    def _show_result(self, summary: ResultSummary, run_again=None) -> None:
+        background, border, text = self._RESULT_COLOURS[summary.outcome]
+        self.result_banner.setStyleSheet(
+            f"#resultBanner {{ background: {background}; border: 1px solid {border}; border-radius: 4px; }}"
+            f"#resultBanner QLabel {{ color: {text}; }}"
+        )
+        self.result_label.setText(summary.headline + (f"\n{summary.advice}" if summary.advice else ""))
+        step = summary.next_step
+        if step is NextStep.RUN_AGAIN and run_again is None:
+            step = NextStep.NONE
+        self._result_step = step
+        self._result_run_again = run_again
+        button_text = {
+            NextStep.RUN_AGAIN: "Run again",
+            NextStep.SYNCHRONISE: "Synchronise…",
+            NextStep.SETUP: "First-time setup…",
+            NextStep.OPEN_LOG: "Open log folder",
+        }.get(step)
+        self.result_button.setVisible(button_text is not None)
+        self.result_button.setText(button_text or "")
+        self.result_banner.show()
+
+    def _clear_result(self) -> None:
+        self.result_banner.hide()
+        self._result_step = NextStep.NONE
+        self._result_run_again = None
+
+    def _result_next_step(self) -> None:
+        step, run_again = self._result_step, self._result_run_again
+        if step is NextStep.RUN_AGAIN and run_again is not None:
+            run_again()
+        elif step is NextStep.SYNCHRONISE:
+            self.build_selection_button.click()
+        elif step is NextStep.SETUP:
+            self._open_setup_guide()
+        elif step is NextStep.OPEN_LOG:
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(logs_dir())))
 
     def _show_from_notification(self) -> None:
         self.showNormal()

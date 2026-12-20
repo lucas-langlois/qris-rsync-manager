@@ -1789,3 +1789,34 @@ def test_progress_bar_follows_archive_building_and_receipt_checks() -> None:
     assert _app_step_progress("Receipt checksums: 345 of 37,882 files\n")[0] == 0
     assert _app_step_progress("Receipt checksums: 37,882 of 37,882 files\n")[0] == 100
     assert _app_step_progress("sending incremental file list\n") is None
+
+
+def test_run_again_repeats_the_upload_with_a_fresh_receipt(monkeypatch, tmp_path) -> None:
+    window = _window(monkeypatch, tmp_path)
+    source = tmp_path / "data"
+    source.mkdir()
+    (source / "a.txt").write_text("a", encoding="utf-8")
+    window.local_folder_edit.setText(str(source))
+    monkeypatch.setattr(window, "_profile_errors", lambda *_args, **_kwargs: [])
+    monkeypatch.setattr("app.gui.main_window.validate_transfer_inputs", lambda *_args, **_kwargs: [])
+    monkeypatch.setattr(window, "_get_session_passphrase", lambda _profile: "")
+    monkeypatch.setattr(QMessageBox, "question", lambda *_args, **_kwargs: QMessageBox.Yes)
+    started: list[tuple[object, str, dict[str, object]]] = []
+    monkeypatch.setattr(window, "_start_worker", lambda worker, label, **kwargs: started.append((worker, label, kwargs)))
+
+    window._start_rsync(dry_run=False, direction="upload")
+    started[0][0].result = analyze_upload_tree(source)
+    started[0][2]["after_finish"](started[0][0], 0)
+    first, label, kwargs = started[1]
+    assert label == "Upload"
+    assert kwargs["show_result"] is True
+
+    window.local_folder_edit.setText(str(tmp_path))  # What the pane shows later does not matter.
+    kwargs["run_again"]()
+    second = started[2][0]
+
+    assert isinstance(second, FallbackCommandWorker) and second is not first
+    assert second.command_factory(window.current_profile()) == first.command_factory(window.current_profile())
+    assert second.receipt_plan is not first.receipt_plan
+    assert second.receipt_plan.local_root == first.receipt_plan.local_root
+    window.close()
