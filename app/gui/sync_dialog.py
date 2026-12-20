@@ -9,7 +9,6 @@ from PySide6.QtGui import QBrush, QColor, QFont
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QButtonGroup,
-    QCheckBox,
     QDialog,
     QFrame,
     QGridLayout,
@@ -22,10 +21,13 @@ from PySide6.QtWidgets import (
     QPushButton,
     QRadioButton,
     QTableView,
+    QToolButton,
     QVBoxLayout,
 )
 
 from app.core.remote_dirs import format_bytes
+from app.gui.drag_views import TAPE_COLOUR
+from app.gui.styles import PRIMARY_BUTTON_STYLE
 from app.core.sync_compare import (
     DOWNLOAD,
     MODE_BOTH,
@@ -41,33 +43,28 @@ COL_TICK, COL_NAME, COL_LOCAL_SIZE, COL_LOCAL_TIME, COL_ACTION, COL_REMOTE_SIZE,
 HEADERS = [
     "",
     "Name",
-    "This computer\nSize",
-    "This computer\nModified",
+    "Size here",
+    "Modified here",
     "Action",
-    "QRIScloud\nSize",
-    "QRIScloud\nModified",
-    "Why it is listed",
+    "Size on QRIScloud",
+    "Modified on QRIScloud",
+    "Note",
 ]
 SORT_ROLE = Qt.UserRole + 1
 
-# Pale row colours; text is forced dark so rows stay readable in dark mode.
+# Only the Action cell is coloured, like a label: whole-row tints made every
+# ticked row look selected. Text is forced dark so it stays readable in dark mode.
 UPLOAD_COLOUR = QColor("#e3f4e1")
+UPLOAD_TEXT = QColor("#0b5a31")
 DOWNLOAD_COLOUR = QColor("#e1ecfa")
+DOWNLOAD_TEXT = QColor("#1238b8")
 CONFLICT_COLOUR = QColor("#fdf0d5")
-ARCHIVE_COLOUR = QColor("#efe6f8")
-UNTICKED_TEXT = QColor("#8a8f94")
+CONFLICT_TEXT = QColor("#7a4300")
+SKIP_COLOUR = QColor("#eceef2")
+UNTICKED_TEXT = QColor("#6b7178")
 DARK_TEXT = QColor("#1f2a33")
-
-STATUS_COLOURS = {
-    SyncStatus.LOCAL_ONLY: UPLOAD_COLOUR,
-    SyncStatus.LOCAL_NEWER: UPLOAD_COLOUR,
-    SyncStatus.REMOTE_ONLY: DOWNLOAD_COLOUR,
-    SyncStatus.REMOTE_NEWER: DOWNLOAD_COLOUR,
-    SyncStatus.CONFLICT: CONFLICT_COLOUR,
-    SyncStatus.ARCHIVE_NEW: ARCHIVE_COLOUR,
-    SyncStatus.ARCHIVE_CHANGED: ARCHIVE_COLOUR,
-    SyncStatus.REMOTE_ARCHIVE: ARCHIVE_COLOUR,
-}
+ROW_COLOUR = QColor("#ffffff")
+ROW_ALT_COLOUR = QColor("#f6f7fa")
 
 STATUS_HELP = {
     SyncStatus.LOCAL_ONLY: "Not on QRIScloud yet.",
@@ -136,12 +133,18 @@ class SyncTableModel(QAbstractTableModel):
         if role == SORT_ROLE:
             return self._sort_value(item, column)
         if role == Qt.BackgroundRole:
-            return QBrush(STATUS_COLOURS.get(item.status, QColor("white")))
+            if column == COL_ACTION:
+                return QBrush(self._action_colours(item)[0])
+            return QBrush(ROW_ALT_COLOUR if index.row() % 2 else ROW_COLOUR)
         if role == Qt.ForegroundRole:
+            if column == COL_ACTION:
+                return QBrush(self._action_colours(item)[1])
+            if column == COL_STATUS and item.checked and item.remote is not None and item.remote.on_tape:
+                return QBrush(TAPE_COLOUR)
             return QBrush(DARK_TEXT if item.checked else UNTICKED_TEXT)
         if role == Qt.FontRole and column == COL_ACTION:
             font = QFont()
-            font.setBold(item.checked)
+            font.setBold(item.checked or item.status == SyncStatus.CONFLICT)
             return font
         if role == Qt.TextAlignmentRole and column in (COL_LOCAL_SIZE, COL_REMOTE_SIZE):
             return int(Qt.AlignRight | Qt.AlignVCenter)
@@ -149,8 +152,13 @@ class SyncTableModel(QAbstractTableModel):
             return int(Qt.AlignCenter)
         if role == Qt.ToolTipRole:
             tip = STATUS_HELP.get(item.status, "")
-            if column == COL_ACTION and len(item.allowed_directions) > 1:
+            if column == COL_ACTION and not item.checked:
+                would = "upload" if item.direction == UPLOAD else "download"
+                tip += f"\nNot copied. Tick it to {would} it."
+            elif column == COL_ACTION and len(item.allowed_directions) > 1:
                 tip += "\nClick to change the direction."
+            if item.remote is not None and item.remote.on_tape:
+                tip += "\nOn tape: downloading it waits for a tape recall, which can take hours."
             if item.checked and item.replaces_newer:
                 tip += "\nWarning: this replaces the newer copy."
             return tip
@@ -165,6 +173,14 @@ class SyncTableModel(QAbstractTableModel):
         return False
 
     # --- helpers ----------------------------------------------------------------
+
+    @staticmethod
+    def _action_colours(item: SyncItem) -> tuple[QColor, QColor]:
+        if item.checked:
+            return (UPLOAD_COLOUR, UPLOAD_TEXT) if item.direction == UPLOAD else (DOWNLOAD_COLOUR, DOWNLOAD_TEXT)
+        if item.status == SyncStatus.CONFLICT:
+            return CONFLICT_COLOUR, CONFLICT_TEXT
+        return SKIP_COLOUR, UNTICKED_TEXT
 
     def _display(self, item: SyncItem, column: int) -> str:
         if column == COL_NAME:
@@ -182,10 +198,11 @@ class SyncTableModel(QAbstractTableModel):
                 return "older archive"
             return _when(item.remote.modified_timestamp) if item.remote else ""
         if column == COL_ACTION:
-            arrow = "→ Upload" if item.direction == UPLOAD else "← Download"
-            return arrow if item.checked else f"({arrow.split()[1].lower()} – skipped)"
+            if item.checked:
+                return "↑ Upload" if item.direction == UPLOAD else "↓ Download"
+            return "? Check" if item.status == SyncStatus.CONFLICT else "Skip"
         if column == COL_STATUS:
-            return item.status.value + (" · on tape" if item.remote and item.remote.on_tape else "")
+            return ("On tape · " if item.remote and item.remote.on_tape else "") + item.status.value
         return ""
 
     def _sort_value(self, item: SyncItem, column: int):
@@ -241,11 +258,40 @@ class SyncTableModel(QAbstractTableModel):
         self.changed.emit()
 
 
+SHOW_ALL, SHOW_TICKED, SHOW_UPLOADS, SHOW_DOWNLOADS, SHOW_CHECK, SHOW_TAPE = (
+    "all", "ticked", "uploads", "downloads", "check", "tape"
+)
+SHOW_CHOICES = (
+    (SHOW_ALL, "All"),
+    (SHOW_TICKED, "Ticked"),
+    (SHOW_UPLOADS, "Uploads"),
+    (SHOW_DOWNLOADS, "Downloads"),
+    (SHOW_CHECK, "To check"),
+    (SHOW_TAPE, "On tape"),
+)
+
+
+def shows(show: str, item: SyncItem) -> bool:
+    """Whether a row belongs in the Show choice. Uploads and downloads are the ticked ones."""
+    if show == SHOW_TICKED:
+        return item.checked
+    if show == SHOW_UPLOADS:
+        return item.checked and item.direction == UPLOAD
+    if show == SHOW_DOWNLOADS:
+        return item.checked and item.direction == DOWNLOAD
+    if show == SHOW_CHECK:
+        return item.status == SyncStatus.CONFLICT or (item.checked and item.replaces_newer)
+    if show == SHOW_TAPE:
+        return item.remote is not None and item.remote.on_tape
+    return True
+
+
 class SyncFilterProxy(QSortFilterProxyModel):
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
         self.text = ""
         self.ticked_only = False
+        self.show_choice = SHOW_ALL
         self.setSortRole(SORT_ROLE)
 
     def set_text(self, text: str) -> None:
@@ -253,6 +299,9 @@ class SyncFilterProxy(QSortFilterProxyModel):
 
     def set_ticked_only(self, enabled: bool) -> None:
         self._refilter(lambda: setattr(self, "ticked_only", enabled))
+
+    def set_show(self, show: str) -> None:
+        self._refilter(lambda: setattr(self, "show_choice", show))
 
     def _refilter(self, change) -> None:
         # Qt 6.9+ replaced invalidateFilter() with begin/endFilterChange().
@@ -268,6 +317,8 @@ class SyncFilterProxy(QSortFilterProxyModel):
         item = self.sourceModel().plan.items[source_row]
         if self.ticked_only and not item.checked:
             return False
+        if not shows(self.show_choice, item):
+            return False
         return not self.text or self.text in item.path.casefold()
 
 
@@ -280,6 +331,7 @@ class SynchronizeDialog(QDialog):
 
     RECOMPARE = 2
     RECOMPARE_SUGGESTED = 3
+    RECALL_TAPE = 4  # The caller offers to recall tape_downloads().
 
     def __init__(
         self,
@@ -304,7 +356,12 @@ class SynchronizeDialog(QDialog):
         self.setSizeGripEnabled(True)
 
         layout = QVBoxLayout(self)
-        layout.addWidget(self._paths_box())
+        layout.addWidget(self._summary_box())
+        layout.addWidget(self._tape_banner())
+        self.warning_label = QLabel()
+        self.warning_label.setWordWrap(True)
+        self.warning_label.setStyleSheet("color: #8a4b00; font-weight: 600;")
+        layout.addWidget(self.warning_label)
         if suggested_remote_path:
             layout.addWidget(self._suggestion_banner(suggested_remote_path))
         layout.addLayout(self._mode_row())
@@ -319,8 +376,9 @@ class SynchronizeDialog(QDialog):
         self.table.sortByColumn(COL_NAME, Qt.AscendingOrder)
         self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.table.setSelectionMode(QAbstractItemView.ExtendedSelection)
-        self.table.setAlternatingRowColors(False)
+        self.table.setAlternatingRowColors(False)  # The model paints its own stripes.
         self.table.setShowGrid(False)
+        self.table.setTextElideMode(Qt.ElideMiddle)  # Long names keep their distinct end.
         self.table.verticalHeader().setVisible(False)
         self.table.verticalHeader().setDefaultSectionSize(24)
         header = self.table.horizontalHeader()
@@ -328,12 +386,12 @@ class SynchronizeDialog(QDialog):
         header.setSectionResizeMode(COL_NAME, QHeaderView.Stretch)
         for column, width in (
             (COL_TICK, 28),
-            (COL_LOCAL_SIZE, 90),
+            (COL_LOCAL_SIZE, 75),
             (COL_LOCAL_TIME, 120),
-            (COL_ACTION, 140),
-            (COL_REMOTE_SIZE, 90),
-            (COL_REMOTE_TIME, 120),
-            (COL_STATUS, 190),
+            (COL_ACTION, 100),
+            (COL_REMOTE_SIZE, 115),
+            (COL_REMOTE_TIME, 140),
+            (COL_STATUS, 205),
         ):
             self.table.setColumnWidth(column, width)
         self.table.setContextMenuPolicy(Qt.CustomContextMenu)
@@ -341,18 +399,13 @@ class SynchronizeDialog(QDialog):
         self.table.clicked.connect(self._cell_clicked)
         layout.addWidget(self.table, stretch=1)
 
-        layout.addLayout(self._bulk_row())
-        layout.addWidget(self._legend())
-        self.summary_label = QLabel()
-        self.summary_label.setWordWrap(True)
-        summary_font = self.summary_label.font()
-        summary_font.setPointSizeF(summary_font.pointSizeF() + 1)
-        self.summary_label.setFont(summary_font)
-        layout.addWidget(self.summary_label)
-        self.warning_label = QLabel()
-        self.warning_label.setWordWrap(True)
-        self.warning_label.setStyleSheet("color: #9a5b00;")
-        layout.addWidget(self.warning_label)
+        hint = QLabel(
+            "Click an Action to change its direction. Use Selected rows ▾ or right-click to tick, "
+            "untick or change several rows. Nothing is ever deleted."
+        )
+        hint.setWordWrap(True)
+        hint.setStyleSheet("color: #5b6670;")
+        layout.addWidget(hint)
         layout.addLayout(self._button_row())
 
         self.model.changed.connect(self._update_summary)
@@ -366,30 +419,64 @@ class SynchronizeDialog(QDialog):
 
     # --- layout -------------------------------------------------------------
 
-    def _paths_box(self) -> QFrame:
+    def _summary_box(self) -> QFrame:
+        """What will happen, in one line, above the folders it happens between."""
         frame = QFrame()
-        frame.setFrameShape(QFrame.StyledPanel)
+        frame.setObjectName("syncSummary")
+        frame.setStyleSheet(
+            "#syncSummary { background: palette(base); border: 1px solid palette(mid); border-radius: 5px; }"
+        )
         grid = QGridLayout(frame)
-        local_title = QLabel("<b>This computer</b>")
-        remote_title = QLabel("<b>QRIScloud</b>")
-        local_path = QLabel(self.local_folder)
-        remote_path = QLabel(self.remote_path)
-        for label in (local_path, remote_path):
+        grid.setContentsMargins(12, 8, 12, 8)
+        grid.setVerticalSpacing(2)
+        self.summary_label = QLabel()
+        summary_font = self.summary_label.font()
+        summary_font.setPointSizeF(summary_font.pointSizeF() + 3)
+        summary_font.setBold(True)
+        self.summary_label.setFont(summary_font)
+        grid.addWidget(self.summary_label, 0, 0, 1, 2)
+        for row, (title, path) in enumerate((("This computer", self.local_folder), ("QRIScloud", self.remote_path)), 1):
+            grid.addWidget(QLabel(f"<b>{title}</b>"), row, 0)
+            label = QLabel(path)
             label.setTextInteractionFlags(Qt.TextSelectableByMouse)
-        grid.addWidget(local_title, 0, 0)
-        grid.addWidget(local_path, 0, 1)
-        grid.addWidget(remote_title, 1, 0)
-        grid.addWidget(remote_path, 1, 1)
+            label.setTextFormat(Qt.PlainText)
+            grid.addWidget(label, row, 1)
         grid.setColumnStretch(1, 1)
         counts = QLabel(self._counts_text())
         counts.setStyleSheet("color: #5b6670;")
-        grid.addWidget(counts, 0, 2, 2, 1, Qt.AlignRight | Qt.AlignVCenter)
+        grid.addWidget(counts, 1, 2, 2, 1, Qt.AlignRight | Qt.AlignVCenter)
         return frame
 
     def _counts_text(self) -> str:
         same = self.plan.identical_files + self.plan.identical_archives
         parts = [f"{len(self.plan.items):,} difference(s)", f"{same:,} already the same"]
         return "<br>".join(parts)
+
+    def _tape_banner(self) -> QFrame:
+        self.tape_banner = QFrame()
+        self.tape_banner.setObjectName("tapeBanner")
+        self.tape_banner.setStyleSheet(
+            "#tapeBanner { background: #f1ecff; border: 1px solid #cdbcf5; border-radius: 5px; }"
+            "#tapeBanner QLabel { color: #3f2490; }"
+        )
+        row = QHBoxLayout(self.tape_banner)
+        row.setContentsMargins(10, 6, 10, 6)
+        self.tape_label = QLabel()
+        self.tape_label.setWordWrap(True)
+        row.addWidget(self.tape_label, stretch=1)
+        self.skip_tape_button = QPushButton("Untick files on tape")
+        self.skip_tape_button.setToolTip("Leave out the files that would wait for a tape recall.")
+        self.skip_tape_button.clicked.connect(self._untick_tape_downloads)
+        self.recall_tape_button = QPushButton("Recall them first…")
+        self.recall_tape_button.setToolTip(
+            "Close this window and ask QRIScloud to bring these files back from tape. "
+            "Run Synchronise again once they are on disk."
+        )
+        self.recall_tape_button.clicked.connect(lambda: self.done(self.RECALL_TAPE))
+        row.addWidget(self.skip_tape_button)
+        row.addWidget(self.recall_tape_button)
+        self.tape_banner.hide()
+        return self.tape_banner
 
     def _suggestion_banner(self, path: str) -> QFrame:
         frame = QFrame()
@@ -413,8 +500,8 @@ class SynchronizeDialog(QDialog):
         self.mode_buttons = QButtonGroup(self)
         for mode, text, tip in (
             (MODE_BOTH, "Both ways (newer file wins)", "Copy missing files both ways and replace older copies."),
-            (MODE_UPLOAD, "Upload only  (this computer → QRIScloud)", "Only tick files to send to QRIScloud."),
-            (MODE_DOWNLOAD, "Download only  (QRIScloud → this computer)", "Only tick files to bring to this computer."),
+            (MODE_UPLOAD, "Upload only", "Only tick files to send from this computer to QRIScloud."),
+            (MODE_DOWNLOAD, "Download only", "Only tick files to bring from QRIScloud to this computer."),
         ):
             button = QRadioButton(text)
             button.setToolTip(tip + " You can still change any row.")
@@ -424,6 +511,24 @@ class SynchronizeDialog(QDialog):
             if mode == MODE_BOTH:
                 button.setChecked(True)
         self.mode_buttons.buttonClicked.connect(lambda button: self.model.reset_to_mode(button.property("mode")))
+        row.addSpacing(24)
+        row.addWidget(QLabel("<b>Show</b>"))
+        self.show_buttons = QButtonGroup(self)
+        self.show_buttons.setExclusive(True)
+        for show, text in SHOW_CHOICES:
+            button = QPushButton(text)
+            button.setCheckable(True)
+            button.setProperty("show", show)
+            button.setProperty("label", text)
+            button.setStyleSheet(
+                "QPushButton { border: 1px solid palette(mid); border-radius: 10px; padding: 2px 10px; }"
+                "QPushButton:checked { background: #1240e0; color: white; border-color: #1240e0; }"
+            )
+            self.show_buttons.addButton(button)
+            row.addWidget(button)
+            if show == SHOW_ALL:
+                button.setChecked(True)
+        self.show_buttons.buttonClicked.connect(lambda button: self.proxy.set_show(button.property("show")))
         row.addStretch()
         return row
 
@@ -437,41 +542,11 @@ class SynchronizeDialog(QDialog):
         self.filter_edit.setPlaceholderText("Filter by name…")
         self.filter_edit.setClearButtonEnabled(True)
         self.filter_edit.textChanged.connect(self.proxy_text_changed)
-        self.ticked_only_box = QCheckBox("Show only ticked")
-        self.ticked_only_box.toggled.connect(lambda on: self.proxy.set_ticked_only(on))
         row.addWidget(self.filter_edit, stretch=1)
-        row.addWidget(self.ticked_only_box)
         return row
 
     def proxy_text_changed(self, text: str) -> None:
         self.proxy.set_text(text)
-
-    def _bulk_row(self) -> QHBoxLayout:
-        row = QHBoxLayout()
-        row.addWidget(QLabel("Selected rows:"))
-        for text, handler in (
-            ("Tick", lambda: self._bulk(checked=True)),
-            ("Untick", lambda: self._bulk(checked=False)),
-            ("→ Upload", lambda: self._bulk(checked=True, direction=UPLOAD)),
-            ("← Download", lambda: self._bulk(checked=True, direction=DOWNLOAD)),
-        ):
-            button = QPushButton(text)
-            button.clicked.connect(handler)
-            row.addWidget(button)
-        row.addSpacing(20)
-        tick_all = QPushButton("Tick all")
-        untick_all = QPushButton("Untick all")
-        tick_all.clicked.connect(lambda: self._bulk(checked=True, all_rows=True))
-        untick_all.clicked.connect(lambda: self._bulk(checked=False, all_rows=True))
-        row.addWidget(tick_all)
-        row.addWidget(untick_all)
-        row.addSpacing(20)
-        self.skip_tape_button = QPushButton("Untick downloads on tape")
-        self.skip_tape_button.setToolTip("Leave out the files that would wait for a tape recall.")
-        self.skip_tape_button.clicked.connect(self._untick_tape_downloads)
-        row.addWidget(self.skip_tape_button)
-        row.addStretch()
-        return row
 
     def tape_downloads(self) -> list[SyncItem]:
         """Ticked downloads whose QRIScloud copy is on tape."""
@@ -482,29 +557,24 @@ class SynchronizeDialog(QDialog):
         rows = [row for row, item in enumerate(self.plan.items) if id(item) in tape]
         self.model.update_rows(rows, checked=False)
 
-    def _legend(self) -> QLabel:
-        def chip(colour: QColor, text: str) -> str:
-            return (
-                f"<span style='background:{colour.name()}; color:#1f2a33;'>&nbsp;&nbsp;{text}&nbsp;&nbsp;</span>"
-            )
-
-        label = QLabel(
-            " ".join(
-                (
-                    chip(UPLOAD_COLOUR, "upload"),
-                    chip(DOWNLOAD_COLOUR, "download"),
-                    chip(CONFLICT_COLOUR, "check this one"),
-                    chip(ARCHIVE_COLOUR, "archive (.tar)"),
-                )
-            )
-            + "&nbsp;&nbsp; Click the <b>Action</b> cell to swap direction. "
-            "Nothing is ever deleted: files on only one side are copied across or left alone."
-        )
-        label.setWordWrap(True)
-        return label
-
     def _button_row(self) -> QHBoxLayout:
         row = QHBoxLayout()
+        self.selected_rows_button = QToolButton()
+        self.selected_rows_button.setText("Selected rows")
+        self.selected_rows_button.setPopupMode(QToolButton.InstantPopup)
+        self.selected_rows_button.setToolTip("Tick, untick or change the direction of the selected rows.")
+        menu = QMenu(self.selected_rows_button)
+        self._add_row_actions(menu)
+        self.selected_rows_button.setMenu(menu)
+        row.addWidget(self.selected_rows_button)
+        tick_all = QPushButton("Tick all")
+        untick_all = QPushButton("Untick all")
+        tick_all.setToolTip("Tick every row shown in the list.")
+        untick_all.setToolTip("Untick every row shown in the list.")
+        tick_all.clicked.connect(lambda: self._bulk(checked=True, all_rows=True))
+        untick_all.clicked.connect(lambda: self._bulk(checked=False, all_rows=True))
+        row.addWidget(tick_all)
+        row.addWidget(untick_all)
         recompare = QPushButton("Compare again")
         recompare.clicked.connect(lambda: self.done(self.RECOMPARE))
         row.addWidget(recompare)
@@ -512,6 +582,7 @@ class SynchronizeDialog(QDialog):
         cancel = QPushButton("Cancel")
         cancel.clicked.connect(self.reject)
         self.sync_button = QPushButton("Synchronise")
+        self.sync_button.setStyleSheet(PRIMARY_BUTTON_STYLE)
         self.sync_button.setDefault(True)
         self.sync_button.clicked.connect(self._synchronise_clicked)
         row.addWidget(cancel)
@@ -542,12 +613,15 @@ class SynchronizeDialog(QDialog):
         if index.isValid() and not self.table.selectionModel().isRowSelected(index.row(), QModelIndex()):
             self.table.selectRow(index.row())
         menu = QMenu(self)
+        self._add_row_actions(menu)
+        menu.exec(self.table.viewport().mapToGlobal(position))
+
+    def _add_row_actions(self, menu: QMenu) -> None:
         menu.addAction("Tick", lambda: self._bulk(checked=True))
         menu.addAction("Untick", lambda: self._bulk(checked=False))
         menu.addSeparator()
-        menu.addAction("→ Upload to QRIScloud", lambda: self._bulk(checked=True, direction=UPLOAD))
-        menu.addAction("← Download to this computer", lambda: self._bulk(checked=True, direction=DOWNLOAD))
-        menu.exec(self.table.viewport().mapToGlobal(position))
+        menu.addAction("↑ Upload to QRIScloud", lambda: self._bulk(checked=True, direction=UPLOAD))
+        menu.addAction("↓ Download to this computer", lambda: self._bulk(checked=True, direction=DOWNLOAD))
 
     def totals(self) -> dict[str, tuple[int, int]]:
         result = {}
@@ -560,12 +634,15 @@ class SynchronizeDialog(QDialog):
         totals = self.totals()
         up_count, up_bytes = totals[UPLOAD]
         down_count, down_bytes = totals[DOWNLOAD]
-        archives = sum(1 for item in self.plan.chosen(UPLOAD) if item.is_archive)
-        up_text = f"<b>→ Upload {up_count:,}</b> item(s), {format_bytes(up_bytes)}"
-        if archives:
-            up_text += f" (including {archives:,} archive folder(s))"
-        down_text = f"<b>← Download {down_count:,}</b> item(s), {format_bytes(down_bytes)}"
-        self.summary_label.setText(f"{up_text} &nbsp;&nbsp;·&nbsp;&nbsp; {down_text}")
+        parts = []
+        if down_count:
+            parts.append(f"Download {down_count:,} item(s) ({format_bytes(down_bytes)})")
+        if up_count:
+            archives = sum(1 for item in self.plan.chosen(UPLOAD) if item.is_archive)
+            extra = f", {archives:,} as archives" if archives else ""
+            parts.append(f"Upload {up_count:,} item(s) ({format_bytes(up_bytes)}{extra})")
+        self.summary_label.setText("  ·  ".join(parts) if parts else "Nothing ticked yet: tick the rows to copy.")
+        self.sync_button.setText(self._action_text(up_count, down_count))
         newer = [item for item in (*self.plan.chosen(UPLOAD), *self.plan.chosen(DOWNLOAD)) if item.replaces_newer]
         conflicts = sum(
             1 for item in self.plan.items if item.checked and item.status == SyncStatus.CONFLICT
@@ -575,17 +652,35 @@ class SynchronizeDialog(QDialog):
             warnings.append(f"⚠ {len(newer):,} ticked file(s) will replace a newer copy.")
         if conflicts:
             warnings.append(f"⚠ {conflicts:,} ticked file(s) differ in size but have the same time.")
-        tape = self.tape_downloads()
-        if tape:
-            warnings.append(
-                f"🧊 {len(tape):,} ticked download(s) are on tape ({format_bytes(sum(item.remote.size for item in tape))}). "
-                "Each waits for a tape recall, which can take hours. Untick them, or recall them first "
-                "(Tape status and recall)."
-            )
-        self.skip_tape_button.setVisible(bool(tape))
         self.warning_label.setText("  ".join(warnings))
         self.warning_label.setVisible(bool(warnings))
+        tape = self.tape_downloads()
+        if tape:
+            self.tape_label.setText(
+                f"<b>{len(tape):,} of the downloads are on tape ({format_bytes(sum(item.remote.size for item in tape))}).</b> "
+                "Each waits for a tape recall, which can take hours."
+            )
+        self.tape_banner.setVisible(bool(tape))
+        self.skip_tape_button.setVisible(bool(tape))
+        self._update_show_counts()
         self.sync_button.setEnabled(up_count + down_count > 0)
+
+    @staticmethod
+    def _action_text(up_count: int, down_count: int) -> str:
+        if up_count and down_count:
+            return f"Download {down_count:,} and upload {up_count:,}"
+        if up_count:
+            return f"Upload {up_count:,} item(s)"
+        if down_count:
+            return f"Download {down_count:,} item(s)"
+        return "Nothing ticked"
+
+    def _update_show_counts(self) -> None:
+        for button in self.show_buttons.buttons():
+            count = sum(1 for item in self.plan.items if shows(button.property("show"), item))
+            button.setText(f"{button.property('label')} {count:,}")
+        if self.proxy.show_choice != SHOW_ALL:
+            self.proxy.set_show(self.proxy.show_choice)  # Rows may have left or joined the choice.
 
     def confirmation_text(self) -> str:
         totals = self.totals()

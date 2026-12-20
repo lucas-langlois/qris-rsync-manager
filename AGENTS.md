@@ -188,7 +188,8 @@ For sync selection, compare:
 The Synchronise window (`app/gui/sync_dialog.py`, rules in `build_sync_plan` in `app/core/sync_compare.py`):
 
 - It is the main way to move files: the blue **Send** and **Get** buttons (labels name both folders through `short_folder_name`, `PRIMARY_BUTTON_STYLE`) and **Synchronise both ways…** (`_sync_buttons`, left of the transfer scope under the panes) open it with `MODE_UPLOAD`, `MODE_DOWNLOAD` or `MODE_BOTH` preset (`_sync_mode`, kept on Compare again). The expert buttons under the panes stay.
-- The remote manifest includes `%b`, so `FileRecord.on_tape` marks downloads on tape (status note, warning, **Untick downloads on tape**) without another login.
+- The remote manifest includes `%b`, so `FileRecord.on_tape` marks downloads on tape (note, purple banner with **Untick files on tape** and **Recall them first…**, which returns `RECALL_TAPE` so `_recall_sync_downloads` opens `TapeStatusDialog` with the real QRIScloud names) without another login.
+- Readability: only the Action cell is coloured (↑ Upload, ↓ Download, ? Check, Skip); the summary line and the blue main button say what will happen; **Show** buttons (`shows`, `SHOW_CHOICES`) filter with counts; **Selected rows ▾** and the right-click menu share `_add_row_actions`.
 
 - Never deletes. One-sided rows can only be copied across or skipped.
 - Defaults: the newer copy wins; conflicts (same time, different size) and archives that exist only on QRIScloud start unticked.

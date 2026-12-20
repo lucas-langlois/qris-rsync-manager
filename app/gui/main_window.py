@@ -46,6 +46,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
+from app.gui.styles import PRIMARY_BUTTON_STYLE
 from app.gui.worker_thread import run_when_started
 
 from app.core.askpass import (
@@ -76,8 +77,15 @@ from app.core.logging_utils import new_log_file
 from app.core.file_scan import FolderScan, scan_folder
 from app.core.local_delete import LocalDeleteResult, delete_local_paths
 from app.core.local_move import move_local_paths, plan_local_moves
-from app.core.medici import build_recall_medici_files_command, medici_path_for_remote_path
-from app.core.paths import detect_ssh, is_executable_file, logs_dir, short_folder_name, write_rsync_file_list
+from app.core.medici import TapeFile, TapeStatus, build_recall_medici_files_command, medici_path_for_remote_path
+from app.core.paths import (
+    detect_ssh,
+    is_executable_file,
+    logs_dir,
+    short_folder_name,
+    windows_name_for_rsync,
+    write_rsync_file_list,
+)
 from app.core.profiles import (
     Profile,
     adapt_profile_to_this_computer,
@@ -3770,6 +3778,26 @@ class MainWindow(QMainWindow):
             self._build_sync_selection()
         elif outcome == QDialog.Accepted:
             self._start_sync_transfer(plan, result.get("upload_plan"), local_folder, remote_path)
+        elif outcome == SynchronizeDialog.RECALL_TAPE:
+            self._recall_sync_downloads(dialog.tape_downloads(), remote_path)
+
+    def _recall_sync_downloads(self, items, remote_path: str) -> None:
+        """Offer the tape recall choices (here, or on Bunya for big recalls) for Synchronise's downloads on tape."""
+        profile = self.current_profile()
+        if not profile or not items:
+            return
+        status = TapeStatus()
+        root = remote_path.rstrip("/")
+        for item in items:
+            # Back to the real QRIScloud name (Windows-forbidden characters were mapped for comparing).
+            path = f"{root}/{windows_name_for_rsync(item.remote.relative_path)}"
+            status.add(TapeFile(path, item.remote.size, item.remote.blocks or 0))
+        dialog = TapeStatusDialog(status, [remote_path], self, default_username=profile.username)
+        outcome = dialog.exec()
+        if outcome == QDialog.Accepted:
+            self._recall_files(profile, [file.path for file in status.needs_recall])
+        elif outcome == TapeStatusDialog.BUNYA_SUBMIT and dialog.created_job and dialog.submit_settings:
+            self._submit_bunya_job(dialog.submit_settings, *dialog.created_job)
 
     def _suggested_sync_folder(self, plan, local_folder: str, remote_path: str) -> str | None:
         """Spot the common slip of comparing a folder with the parent it was uploaded into."""
@@ -5107,14 +5135,6 @@ class MainWindow(QMainWindow):
             self._open_setup_guide()
 
 
-PRIMARY_BUTTON_STYLE = (
-    "QPushButton { background: #1240e0; color: white; border: 1px solid #1240e0; border-radius: 4px;"
-    " padding: 5px 12px; font-weight: 600; }"
-    "QPushButton:hover { background: #0d33b8; }"
-    "QPushButton:pressed { background: #0a2890; }"
-    "QPushButton:focus { border: 2px solid #ff9f1c; }"
-    "QPushButton:disabled { background: #dfe5f7; border-color: #b8c3e6; color: #3d4a73; }"
-)
 
 # Errors that mean ssh never got logged in, as opposed to a folder problem after login.
 # The app's own 60-second listing limit is left out: a huge folder can hit it after a good login.

@@ -174,10 +174,10 @@ def test_send_and_get_open_synchronise_with_the_direction_preset(monkeypatch, tm
 
     get = SynchronizeDialog(plan(), "C:/data", "/data/Q0101", mode=MODE_DOWNLOAD)
     assert [item.path for item in get.plan.chosen(DOWNLOAD)] == ["old.jpg"] and not get.plan.chosen(UPLOAD)
-    assert "on tape" in get.warning_label.text() and not get.skip_tape_button.isHidden()
+    assert "on tape" in get.tape_label.text() and not get.tape_banner.isHidden()
     assert "on tape" in get.confirmation_text()
     get.skip_tape_button.click()
-    assert not get.plan.chosen(DOWNLOAD) and get.skip_tape_button.isHidden()
+    assert not get.plan.chosen(DOWNLOAD) and get.tape_banner.isHidden()
 
 
 def test_the_three_synchronise_buttons_pass_their_direction(monkeypatch, tmp_path) -> None:
@@ -219,4 +219,28 @@ def test_tooltips_follow_the_mode_and_the_result_row_sends_after_an_upload(monke
     from app.core.sync_compare import MODE_BOTH, MODE_UPLOAD
 
     assert clicked == [MODE_UPLOAD, MODE_BOTH]
+    window.close()
+
+
+def test_recall_from_synchronise_uses_the_real_qriscloud_names(monkeypatch, tmp_path) -> None:
+    from app.core.sync_compare import DOWNLOAD, FileRecord, SyncItem, SyncStatus
+
+    window, _started = _window(monkeypatch, tmp_path)
+    seen = {}
+
+    def fake_exec(dialog):
+        seen["paths"] = [item.path for item in dialog.status.needs_recall]
+        return QDialog.Accepted
+
+    monkeypatch.setattr(TapeStatusDialog, "exec", fake_exec)
+    recalled = []
+    monkeypatch.setattr(window, "_recall_files", lambda _profile, paths, **_k: recalled.append(paths))
+    # MSYS2 shows the Mac "Icon\r" file as "Icon\uf00d" on Windows.
+    remote = FileRecord("photos/Icon\uf00d", 9_000_000, 1.0e9, blocks=1)
+    items = [SyncItem("photos/Icon\uf00d", SyncStatus.REMOTE_ONLY, remote=remote, direction=DOWNLOAD, checked=True)]
+
+    window._recall_sync_downloads(items, "/data/Q0101/survey/")
+
+    assert seen["paths"] == ["/data/Q0101/survey/photos/Icon\r"]
+    assert recalled == [["/data/Q0101/survey/photos/Icon\r"]]
     window.close()
