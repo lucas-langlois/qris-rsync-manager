@@ -161,7 +161,7 @@ Remote and local file management already exists. Keep the current guardrails whe
 - Remote moves stay inside the collection the items come from. Collection roots and unsafe paths are protected (`is_dangerous_remote_path`). Rename is name-only.
 - Remote panes are folder trees (`RemoteMoveTree` in `app/gui/drag_views.py`). Expanding a folder lists it in the background through `RemoteFolderLoader` (read-only, its own thread, results cached). Double-click opens a folder.
 - Remote trees select entries by stored path, never by row position, because the `..` row and the "Loading…" note rows are display-only and never part of the entries list. Entries inside expanded folders are stored on their items; selected-file downloads keep their subfolder.
-- Layout: upload buttons sit under the left pane, download buttons and the **Tape status and recall ▾** menu under the QRIScloud pane (outside the pane boxes, so they stay visible when Collection ↔ Collection mode swaps the left pane). The three tape menu items click hidden buttons, so they follow the same enabled rules. Test SSH is in the Profile box; Stop is by the progress bar.
+- Layout: upload buttons sit under the left pane, download buttons and the **Tape status and recall ▾** menu under the QRIScloud pane (outside the pane boxes, so they stay visible when Collection ↔ Collection mode swaps the left pane). The three tape menu items click hidden buttons, so they follow the same enabled rules. Test SSH is in the Profile box, with Edit… and the **Profiles** menu (New, Delete, First-time setup, save/export/import); the line under it shows the last login (`connection_status_html`, set by listings and the SSH test, reset on profile change). The step line, Stop, progress bar, result row and **Show details (log)** share one activity card (`_activity_card`). The QRIScloud pane says how many files in the open folder are on tape (`remote_tape_label`).
 - Right-click menus and keyboard shortcuts (`app/gui/pane_actions.py`) are scoped to the file list widget and gated on the matching button's enabled state.
 - Cut/Paste is internal (not the system clipboard), bound to the pane it was cut from, consumed by any paste attempt in that pane (a refused paste in another pane keeps it), and cleared on profile change.
 - Local drag moves stay inside the displayed folder. Local Move to… and Paste may reach any folder on the same drive and refuse other drives.
@@ -187,7 +187,7 @@ For sync selection, compare:
 
 The Synchronise window (`app/gui/sync_dialog.py`, rules in `build_sync_plan` in `app/core/sync_compare.py`):
 
-- It is the main way to move files: **Send to QRIScloud…**, **Get from QRIScloud…** and **Synchronise both ways…** (`_sync_buttons`) open it with `MODE_UPLOAD`, `MODE_DOWNLOAD` or `MODE_BOTH` preset (`_sync_mode`, kept on Compare again). The expert buttons under the panes stay.
+- It is the main way to move files: the blue **Send** and **Get** buttons (labels name both folders through `short_folder_name`, `PRIMARY_BUTTON_STYLE`) and **Synchronise both ways…** (`_sync_buttons`, left of the transfer scope under the panes) open it with `MODE_UPLOAD`, `MODE_DOWNLOAD` or `MODE_BOTH` preset (`_sync_mode`, kept on Compare again). The expert buttons under the panes stay.
 - The remote manifest includes `%b`, so `FileRecord.on_tape` marks downloads on tape (status note, warning, **Untick downloads on tape**) without another login.
 
 - Never deletes. One-sided rows can only be copied across or skipped.

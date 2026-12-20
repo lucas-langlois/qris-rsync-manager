@@ -125,7 +125,7 @@ Have your QRIScloud username, collection ID (for example `Q0101`) and **QSAC** r
 
 ### In the app (recommended)
 
-**First-time setup** opens by itself for a new user, and from the button beside the profile controls. It does every step in the app:
+**First-time setup** opens by itself for a new user, and from the **Profiles** menu beside the profile controls. It does every step in the app:
 
 1. **Details**: QRIScloud username and collection ID.
 2. **Transfer tools**: shown only when rsync, SSH or ssh-keygen is missing.
@@ -320,17 +320,17 @@ built, so a multi-TB backup needs little temporary space.
 - **Free space for colleagues.** 5 GB is always left free on that drive. An
   archive part too big for the free space (parts can be up to 50 GB) is skipped
   and listed in the log, and the rest carries on. Free some space and run
-  **Send to QRIScloud…** later to send it.
+  **Send** later to send it.
 - **Folders that change.** If someone changes files in a folder while the upload
   runs, that folder's archive is skipped and listed in the log, and the rest
-  carries on. The upload then ends with rsync code 23. Run **Send to QRIScloud…**
+  carries on. The upload then ends with rsync code 23. Run **Send**
   later to send what was skipped.
 - **Loose files on a share in use.** rsync code 24 (files vanished during the
   transfer) and 23 (some files could not be read) in the loose-file phase are
   reported, but the archives are still uploaded.
 - **A failed batch.** If a batch still fails after the automatic retries, its
   temporary archives are deleted too, so no hidden copy fills the drive.
-  Earlier batches are already on QRIScloud; run **Send to QRIScloud…** later and it
+  Earlier batches are already on QRIScloud; run **Send** later and it
   builds and sends what is missing.
 - **Receipts.** Each batch's archives are checksummed for the receipt just
   before they are deleted.
@@ -353,7 +353,7 @@ For a backup of a whole shared workspace (hundreds of thousands of files, TBs):
 
 - Upload one top-level folder at a time. Runs are shorter, and a problem in one
   folder does not hold up the rest.
-- To resume or refresh a backup later, use **Send to QRIScloud…**. It skips archives
+- To resume or refresh a backup later, use **Send**. It skips archives
   that are already up to date on QRIScloud. **Upload** rebuilds and resends
   every archive.
 - Auto-archiving suits finished folders full of small files. A change to any
@@ -507,9 +507,10 @@ fall back between the two QRIScloud SSH hosts.
 
 ## Synchronise
 
-The three **Synchronise** buttons at the bottom right are the main way to move
-files. **Send to QRIScloud…** opens the window with only uploads ticked,
-**Get from QRIScloud…** with only downloads ticked, and **Synchronise both
+The three **Synchronise** buttons under the panes are the main way to move
+files. The blue **Send** button (its label names both folders, for example
+**Send Survey2024 → drone…**) opens the window with only uploads ticked, the
+blue **Get** button with only downloads ticked, and **Synchronise both
 ways…** with both. Each compares the current local folder with the current
 QRIScloud folder side by side, like WinSCP's synchronise view. Downloads of
 files on tape are marked "on tape", with a warning and an **Untick downloads on
