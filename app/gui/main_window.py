@@ -13,7 +13,7 @@ from datetime import datetime
 from dataclasses import replace
 from pathlib import Path
 
-from PySide6.QtCore import QDir, QObject, QStandardPaths, QThread, QTimer, Qt, QUrl, Signal, Slot
+from PySide6.QtCore import QDir, QObject, QSignalBlocker, QStandardPaths, QThread, QTimer, Qt, QUrl, Signal, Slot
 from PySide6.QtGui import QDesktopServices, QTextCursor
 from PySide6.QtWidgets import (
     QApplication,
@@ -52,6 +52,8 @@ from app.core.askpass import (
     scrub_askpass_environment,
     ssh_key_was_rejected,
 )
+from app.core.activity import JobProgress, describe_time_left
+from app.core.app_settings import get_setting, set_setting
 from app.core.archive_upload import (
     ArchiveCancelled,
     UploadArchivePlan,
@@ -591,21 +593,29 @@ _TAR_STEP = re.compile(r"Creating (.+?): approximately (\d{1,3})% written")
 _RECEIPT_STEP = re.compile(r"Receipt checksums: ([\d,]+) of ([\d,]+) files")
 
 
-def _app_step_progress(text: str) -> tuple[int, str] | None:
-    """(percent, status) for the app's own long steps, from their log lines."""
+def _app_step_progress(text: str) -> tuple[int, str, bool] | None:
+    """(percent, status, part of the job's work) for the app's own long steps, from their log lines.
+
+    Building a TAR is part of the job; checking files for the receipt is
+    bookkeeping after a transfer, so it does not move the overall bar.
+    """
     found = None
     for match in _TAR_STEP.finditer(text):
-        found = (min(int(match.group(2)), 100), f"Building {match.group(1)}: {match.group(2)}%")
+        found = (min(int(match.group(2)), 100), f"Building {match.group(1)}: {match.group(2)}%", True)
     for match in _RECEIPT_STEP.finditer(text):
         done, total = (int(group.replace(",", "")) for group in match.groups())
         if total:
-            found = (done * 100 // total, f"Checking files for the receipt: {match.group(1)} of {match.group(2)}")
+            found = (done * 100 // total, f"Checking files for the receipt: {match.group(1)} of {match.group(2)}", False)
     return found
 
 
 class PackagedUploadWorker(QObject, TransferRetryMixin):
     output = Signal(str)
     finished = Signal(int)
+    # The activity panel's overall bar: the job's total weight in bytes, then
+    # each step's title and weight (see JobProgress).
+    job_size = Signal(float)
+    stage = Signal(str, float)
 
     # rsync 23 (some files unreadable) and 24 (files vanished, normal on a
     # share in use) still let the archives go up; the final code reports it.
@@ -639,6 +649,7 @@ class PackagedUploadWorker(QObject, TransferRetryMixin):
         self._collector = None
         self._last_attempt_profile: Profile | None = None
         self._changed_folders: list[Path] = []
+        self._job_total = 0
 
     @Slot()
     def run(self) -> None:
@@ -686,6 +697,15 @@ class PackagedUploadWorker(QObject, TransferRetryMixin):
             self._emit(
                 f"{'Would create' if self.dry_run else 'Will create'} {len(package.planned_groups):,} TAR archive(s), "
                 "each with an inventory file.\n"
+            )
+            loose_bytes = max(0, self.plan.scan.total_bytes - self.plan.archived_bytes)
+            if not self.dry_run:
+                # Each archived byte is read once to build the TAR and once to send it.
+                self._job_total = loose_bytes + 2 * self.plan.archived_bytes
+                self.job_size.emit(float(self._job_total))
+            self.stage.emit(
+                "Comparing files that are not archived" if self.dry_run else "Uploading files that are not archived",
+                float(loose_bytes),
             )
             if self.dry_run:
                 self._emit_planned_payload(package)
@@ -782,6 +802,9 @@ class PackagedUploadWorker(QObject, TransferRetryMixin):
             f"each deleted before the next. Temporary folder in {batch_plan.work_parent}. "
             "Source files will not be changed; press Stop to cancel.\n"
         )
+        if batch_plan.too_big and self._job_total:
+            self._job_total -= 2 * sum(group.member_bytes for group in batch_plan.too_big)
+            self.job_size.emit(float(max(0, self._job_total)))
         for group in batch_plan.too_big:
             skipped.append(f"{group.folder} ({group.archive_name})")
             self._emit(
@@ -790,11 +813,15 @@ class PackagedUploadWorker(QObject, TransferRetryMixin):
                 f"{format_bytes(max(0, batch_plan.room))} can be used in {batch_plan.work_parent}.\n"
             )
         batch_number = 0
+        planned_batches = len(queue)
         while queue:
             if self._cancelled.is_set():
                 return 130
             batch = queue.pop(0)
             changed_now: list[Path] = []
+            # Skipped batches are not numbered, so the count is an upper bound.
+            of_batches = f"{batch_number + 1} of {max(planned_batches, batch_number + 1)}"
+            self.stage.emit(f"Building archive batch {of_batches}", float(batch.archived_bytes))
             try:
                 package = prepare_upload_package(
                     batch,
@@ -817,7 +844,9 @@ class PackagedUploadWorker(QObject, TransferRetryMixin):
                 # A file changed while its archive was being written: rare, so
                 # retry this batch folder by folder and skip only that folder.
                 if len(batch.folders) > 1:
-                    queue[0:0] = split_batch_by_folder(batch)
+                    split = split_batch_by_folder(batch)
+                    queue[0:0] = split
+                    planned_batches += len(split) - 1
                     continue
                 skipped.append(str(batch.folders[0].folder))
                 self._emit(f"Skipped {batch.folders[0].folder}: {exc}\n")
@@ -831,6 +860,7 @@ class PackagedUploadWorker(QObject, TransferRetryMixin):
                     self._emit(cleanup_error + "\n")
                 continue
             batch_number += 1
+            self.stage.emit(f"Uploading archive batch {of_batches}", float(batch.archived_bytes))
             try:
                 self._emit(
                     f"Archive batch {batch_number}: uploading {package.archive_count:,} archive(s) "
@@ -935,6 +965,7 @@ class SyncUploadWorker(PackagedUploadWorker):
         *,
         passphrase: str = "",
         ssh_path: str | None = None,
+        loose_bytes: int = 0,
     ) -> None:
         super().__init__(
             profile,
@@ -947,6 +978,7 @@ class SyncUploadWorker(PackagedUploadWorker):
         self.local_root = local_root
         self.loose_list = loose_list
         self.archive_plan = archive_plan
+        self.loose_bytes = loose_bytes
 
     @Slot()
     def run(self) -> None:
@@ -960,7 +992,11 @@ class SyncUploadWorker(PackagedUploadWorker):
                 return
             self._receipt_plan = ReceiptPlan("upload", self.local_root, self.remote_path)
             code = 0
+            archived = self.archive_plan.archived_bytes if self.archive_plan is not None else 0
+            self._job_total = self.loose_bytes + 2 * archived
+            self.job_size.emit(float(self._job_total))
             if self.loose_list is not None:
+                self.stage.emit("Uploading ticked files", float(self.loose_bytes))
                 self._collector = self._receipt_plan.add_phase(self.local_root, self.remote_path)
                 code = self._run_transfer_with_retries(
                     lambda attempt_profile, is_retry: build_rsync_command(
@@ -1912,6 +1948,14 @@ class MainWindow(QMainWindow):
         self.transfer_progress.setValue(0)
         self.transfer_progress.setTextVisible(True)
         self.transfer_status_label = QLabel("No transfer running.")
+        self.transfer_status_label.setStyleSheet("font-weight: 600;")
+        self.transfer_detail_label = QLabel()
+        self._job = JobProgress()
+        self._job_step = ""
+        # The raw log is for details; the panel above it says what is going on.
+        self.details_button = QToolButton()
+        self.details_button.setCheckable(True)
+        self.details_button.toggled.connect(self._show_details)
         self._progress_buffer = ""
         self.log_output = QTextEdit()
         self.log_output.setReadOnly(True)
@@ -1995,6 +2039,10 @@ class MainWindow(QMainWindow):
         self._update_transfer_scope_ui()
         for diagnostic in self._profile_load_diagnostics:
             self._append_log(f"Profile settings: {diagnostic}\n")
+        if self._profile_load_diagnostics:
+            # Profiles were repaired or restored: the user must see it.
+            self.transfer_status_label.setText("Your saved profiles needed attention. See the details below.")
+            self._show_details(True, remember=False)
 
     def _build_ui(self) -> None:
         central = QWidget()
@@ -2042,18 +2090,20 @@ class MainWindow(QMainWindow):
 
         layout.addLayout(self._bottom_bar())
 
+        step_row = QHBoxLayout()
+        step_row.addWidget(self.transfer_status_label, stretch=1)
+        step_row.addWidget(self.details_button)
+        layout.addLayout(step_row)
         progress_row = QHBoxLayout()
-        progress_row.addWidget(QLabel("Progress"))
         progress_row.addWidget(self.transfer_progress, stretch=1)
-        progress_row.addWidget(self.transfer_status_label)
+        progress_row.addWidget(self.transfer_detail_label)
         # Stop sits with the progress it stops.
         self.stop_button.setMinimumWidth(90)
         progress_row.addWidget(self.stop_button)
         layout.addLayout(progress_row)
         layout.addWidget(self.result_banner)
-
-        layout.addWidget(QLabel("Log"))
         layout.addWidget(self.log_output, stretch=1)
+        self._show_details(get_setting("show_details") == "1", remember=False)
 
         self.profile_combo.currentIndexChanged.connect(self._profile_changed)
         self.mode_combo.currentIndexChanged.connect(self._mode_changed)
@@ -2838,7 +2888,7 @@ class MainWindow(QMainWindow):
         passphrase = self._get_session_passphrase(profile)
         if passphrase is None:
             return
-        self._start_worker(SshTestWorker(profile, self.detected_ssh, passphrase=passphrase), "SSH test")
+        self._start_worker(SshTestWorker(profile, self.detected_ssh, passphrase=passphrase), "SSH test", show_result=True)
 
     def _refresh_remote_table(self, force: bool = False) -> None:
         profile = self.current_profile()
@@ -3617,6 +3667,7 @@ class MainWindow(QMainWindow):
         stamp = time.time_ns()
         loose_list = None
         loose = [item.local for item in uploads if not item.is_archive and item.local is not None]
+        loose_bytes = sum(record.size for record in loose)
         if loose:
             loose_list = write_files_from(loose, f"sync_upload_{stamp}")
         archive_folders = {item.archive.relative_folder for item in uploads if item.is_archive}
@@ -3675,6 +3726,7 @@ class MainWindow(QMainWindow):
                 archive_plan,
                 passphrase=passphrase,
                 ssh_path=self.detected_ssh,
+                loose_bytes=loose_bytes,
             ),
             "Synchronise: upload",
             refresh_remote=True,
@@ -4341,6 +4393,9 @@ class MainWindow(QMainWindow):
         thread = QThread(self)
         worker.moveToThread(thread)
         worker.output.connect(self._append_log)
+        if hasattr(worker, "stage"):
+            worker.job_size.connect(self._job_size)
+            worker.stage.connect(self._job_stage)
         self._current_operation_id += 1
         operation_id = self._current_operation_id
         worker.operation_id = operation_id
@@ -4387,7 +4442,10 @@ class MainWindow(QMainWindow):
             self._append_log(f"\n{label} finished with exit code {code}.\n")
             if code == 0 and any(word in label.lower() for word in ("upload", "download", "dry run", "recall", "copy")):
                 self.transfer_progress.setValue(100)
-            self.transfer_status_label.setText(f"{label} finished with exit code {code}.")
+            self.transfer_status_label.setText(
+                f"{label} finished." if code == 0 else f"{label} finished with exit code {code}."
+            )
+            self.transfer_detail_label.clear()  # No time left once it has ended.
         finally:
             if self.current_worker is worker:
                 worker.deleteLater()
@@ -4454,6 +4512,9 @@ class MainWindow(QMainWindow):
         if show_result and not self._close_after_stop:
             summary = summarize_result(label, exit_code, self.log_output.toPlainText()[-20000:])
             self._show_result(summary, run_again)
+        if (summary is not None and summary.show_log) or (summary is None and exit_code not in (0, 130)):
+            # The log holds the answer (a comparison, an unexplained failure); not remembered.
+            self._show_details(True, remember=False)
         if started is None or time.monotonic() - started < self.NOTIFY_AFTER_SECONDS or self._close_after_stop:
             return
         if summary is not None:
@@ -4756,30 +4817,68 @@ class MainWindow(QMainWindow):
 
     def _reset_transfer_progress(self, label: str) -> None:
         self._progress_buffer = ""
+        self._job = JobProgress()
+        self._job_step = ""
         self.transfer_progress.setRange(0, 100)
         self.transfer_progress.setValue(0)
         self.transfer_status_label.setText(f"{label} running...")
+        self.transfer_detail_label.clear()
+
+    @Slot(float)
+    def _job_size(self, total: float) -> None:
+        self._job.set_total(total)
+
+    @Slot(str, float)
+    def _job_stage(self, title: str, weight: float) -> None:
+        self._progress_buffer = ""  # The last rsync line belongs to the step before.
+        self._job.begin(title, weight)
+        self._job_step = title
+        self.transfer_status_label.setText(f"{self.current_label}: {title}" if self.current_label else title)
+        self._show_job_progress()
 
     def _update_transfer_progress(self, text: str) -> None:
         # Building a TAR or checking receipt files can take many minutes with
-        # no rsync running; show those steps on the bar as well.
+        # no rsync running; those steps show in the step line too.
         step = _app_step_progress(text)
         if step:
             self._progress_buffer = ""  # Drop the previous rsync's last line.
-            percent, status = step
-            self.transfer_progress.setValue(percent)
+            percent, status, part_of_job = step
+            if part_of_job:
+                self._job.update(percent / 100)
             self.transfer_status_label.setText(status)
-            self._show_progress_in_title(percent)
+            self._show_job_progress()
             return
         self._progress_buffer = (self._progress_buffer + text)[-1000:]
         progress = parse_rsync_progress(self._progress_buffer)
         if not progress:
             return
-        self.transfer_progress.setValue(progress.percent)
-        self.transfer_status_label.setText(
-            f"{progress.percent}% | {progress.transferred} | {progress.speed} | ETA {progress.eta}"
-        )
-        self._show_progress_in_title(progress.percent)
+        self._job.update(progress.percent / 100)
+        if self._job_step:
+            self.transfer_status_label.setText(f"{self.current_label}: {self._job_step}")
+        # rsync gives small amounts as a bare number of bytes.
+        amount = progress.transferred + (" B" if progress.transferred.replace(",", "").isdigit() else "")
+        self._show_job_progress(f"{amount} sent at {progress.speed}")
+
+    def _show_job_progress(self, rate: str = "") -> None:
+        percent = int(self._job.overall * 100)
+        self.transfer_progress.setValue(percent)
+        left = describe_time_left(self._job.seconds_left())
+        if rate or left:
+            self.transfer_detail_label.setText(" · ".join(part for part in (rate, left) if part))
+        self._show_progress_in_title(percent)
+
+    def _show_details(self, shown: bool, remember: bool = True) -> None:
+        if self.details_button.isChecked() != shown:
+            blocker = QSignalBlocker(self.details_button)
+            self.details_button.setChecked(shown)
+            del blocker
+        self.log_output.setVisible(shown)
+        self.details_button.setText("Hide details" if shown else "Show details (log)")
+        if remember:
+            try:
+                set_setting("show_details", "1" if shown else "0")
+            except OSError:
+                pass  # Only a preference.
 
     def _show_progress_in_title(self, percent: int) -> None:
         # The title shows on the taskbar button, so progress is visible with the window minimised.

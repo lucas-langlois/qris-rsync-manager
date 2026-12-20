@@ -565,6 +565,13 @@ Uploads, downloads and Synchronise downloads keep going without you:
 - When an operation that took a minute or more ends, a Windows notification
   appears and the taskbar button flashes.
 
+While a job runs, the line above the progress bar says which step is under
+way (for example "Building archive batch 3 of 28"). The bar covers the whole
+job: for a packaged upload that means the loose files, building every archive
+and sending it. Time left appears once there is enough to estimate it. The raw
+rsync log is behind **Show details (log)**; it opens by itself after a
+comparison and after a failure the app cannot explain.
+
 When a transfer ends, a coloured line under the progress bar says in plain
 words how it went (green: done, yellow: done with warnings or stopped, red:
 failed) and offers one next step: **Run again** for the same upload,

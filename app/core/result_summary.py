@@ -31,6 +31,8 @@ class ResultSummary:
     headline: str
     advice: str = ""
     next_step: NextStep = NextStep.NONE
+    # The log holds the answer (what a comparison found, an unexplained error).
+    show_log: bool = False
 
 
 CONNECTION_DROPPED_CODES = frozenset({10, 12, 30, 35})
@@ -54,10 +56,26 @@ def summarize_result(label: str, code: int, output: str) -> ResultSummary:
         kept, again_words = "Files already copied are kept. ", "Synchronise sends only what is missing."
     else:
         kept, again_words = "Files already copied are kept. ", "Running it again carries on from there."
+    if label == "SSH test":
+        if code == 0:
+            return ResultSummary(Outcome.DONE, "SSH test passed: QRIScloud accepted your key.")
+        if code == STOPPED_CODE:
+            return ResultSummary(Outcome.WARNING, "SSH test was stopped.")
+        if "permission denied (publickey" not in lowered:
+            return ResultSummary(
+                Outcome.FAILED,
+                f"SSH test failed (code {code}).",
+                "The details below give the reason (often the network, VPN or username).",
+                NextStep.OPEN_LOG,
+                show_log=True,
+            )
     if code == 0:
         if dry:
             return ResultSummary(
-                Outcome.DONE, f"{label} finished. Nothing was changed.", "The log lists what would be copied."
+                Outcome.DONE,
+                f"{label} finished. Nothing was changed.",
+                "The details below list what would be copied.",
+                show_log=True,
             )
         # A packaged upload or Synchronise logs one receipt line per batch, and
         # the early ones may have scrolled out of the log, so no count there.
@@ -89,14 +107,16 @@ def summarize_result(label: str, code: int, output: str) -> ResultSummary:
             f"{label} finished. Some files disappeared while it ran.",
             "This is normal for a folder in use. Everything still there was "
             + ("checked." if dry else "copied."),
+            show_log=True,
         )
     if code == 23:
         return ResultSummary(
             Outcome.WARNING,
             f"{label} finished, but some files or folders were not " + ("checked." if dry else "copied."),
-            "The log names them. Usually a file was open, unreadable or changed while it ran. "
+            "The details below name them. Usually a file was open, unreadable or changed while it ran. "
             f"{again_words}",
             again,
+            show_log=True,
         )
     if code == NO_HOST_CODE:
         return ResultSummary(
@@ -118,8 +138,9 @@ def summarize_result(label: str, code: int, output: str) -> ResultSummary:
     return ResultSummary(
         Outcome.FAILED,
         f"{label} stopped with an error (code {code}).",
-        "Open the log to see the reason.",
+        "The details below give the reason.",
         NextStep.OPEN_LOG,
+        show_log=True,
     )
 
 

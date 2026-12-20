@@ -76,7 +76,7 @@ You do not download or install the app. It is kept in the same shared folder as 
 
 If you cannot open the shared folder, ask the person who manages the app for your team.
 
-**Expected result:** the app opens with profile controls at the top, Local and Remote browsers, transfer buttons, and a Log panel. On your first visit, the **First-time QRIScloud setup** window opens on top of it.
+**Expected result:** the app opens with profile controls at the top, Local and Remote browsers, transfer buttons, and a progress bar with the step under way. The detailed log opens with **Show details (log)**. On your first visit, the **First-time QRIScloud setup** window opens on top of it.
 
 The executable contains the application itself. The transfer programs (rsync and SSH) come from MSYS2, which is installed separately. The app checks for them and tells you if they are missing.
 
@@ -234,7 +234,7 @@ Setup has already tested the login and loaded your collection. Use this step to 
 
 1. Select your profile and click **Test SSH**, at the right of the Profile box.
 2. If you chose a key passphrase in step 5, the app asks for it. This is not your QSAC. The app keeps it only for the current session, so it asks again the next time you open the app. A key without a passphrase is never asked for one.
-3. Read the Log panel. Look for `QRIS_SSH_OK` and `SSH test succeeded using ...`. An exit code of **0** means success.
+3. A green line under the progress bar should say **SSH test passed: QRIScloud accepted your key.** If it is red, read what it says; the details (log) open by themselves when they hold the reason.
 4. In the **Remote** panel, check that **Path** is `/data/` plus your actual collection ID. Click **Load**.
 
 **Expected result:** the Remote table shows items in your collection, or an empty listing if the collection is empty. A successful SSH test confirms login, but loading the collection is the separate check that your account can access its path.
@@ -281,11 +281,11 @@ Use a practice folder containing only a harmless text file. Do not start with yo
 6. Set **Transfer scope** to **Current folder**.
 7. Click **Compare upload folder**. Some screens/help text call this **Compare upload**.
 8. Read the confirmation. Check the source, destination, and the **Dry run / compare** mode. Click **Yes** only when those are right.
-9. Wait for the comparison to finish and read the Log. It should identify your practice folder/file as something that would be copied.
+9. Wait for the comparison to finish. Its details (log) open by themselves. They should identify your practice folder/file as something that would be copied.
 
 A **dry run** previews a transfer. It does not copy file data or change destination files. rsync compares file size and modification time by default; a preview is not a byte-by-byte proof that two files are identical.
 
-**Checkpoint:** a green line under the progress bar says the dry run finished (exit code **0** in the Log), and lists only the intended practice material. If it lists unexpected files, choose the correct local folder and compare again.
+**Checkpoint:** a green line under the progress bar says the dry run finished (exit code **0** in the details), and lists only the intended practice material. If it lists unexpected files, choose the correct local folder and compare again.
 
 10. Click **Upload folder**. Review the confirmation again. Real transfers may update existing files with the same destination names. They do not delete extra destination files automatically.
 11. Click **Yes** and wait. Watch the progress and Log. Do not close the app or let the computer sleep.
@@ -312,7 +312,7 @@ Keep the uploaded practice folder open in Remote. Download into a fresh local fo
 2. In Local, click **Browse** and choose that new empty folder.
 3. In Remote, check that you are **inside** `QRIS practice upload`, and can see `hello-qris.txt`. Do not leave the whole collection open for this download.
 4. Set **Transfer scope** to **Current folder**.
-5. Click **Compare download folder**. Review the source and destination, confirm the dry run, then read the Log. It should propose downloading the one test file.
+5. Click **Compare download folder**. Review the source and destination, confirm the dry run, then read the details (log) that open when it finishes. They should propose downloading the one test file.
 6. After a successful comparison, click **Download folder**. Check the confirmation and click **Yes**.
 7. Wait for exit code **0**. Click Local **Refresh**. Open the download folder in File Explorer and double-click `hello-qris.txt`.
 
@@ -433,7 +433,7 @@ The copy runs on the QRIScloud server, so your network speed does not matter. It
 
 ## 13. Troubleshooting checkpoints
 
-Start with the coloured line under the progress bar: it says what happened and has a button for the next step (for example **Run again**, which continues where the transfer stopped). For details, read the **first specific error** in the Log as well as the final exit code. A nonzero exit code means an error or cancellation; do not assume a partly visible file is a complete transfer.
+Start with the coloured line under the progress bar: it says what happened and has a button for the next step (for example **Run again**, which continues where the transfer stopped). For details, click **Show details (log)** and read the **first specific error** there as well as the final exit code. A nonzero exit code means an error or cancellation; do not assume a partly visible file is a complete transfer.
 
 ### Installation and key setup
 
@@ -482,7 +482,7 @@ Start with the coloured line under the progress bar: it says what happened and h
 %APPDATA%\QRISRsyncManager\logs
 ```
 
-Choose the log from the failed operation. The Log panel also shows the saved log path. For UQ RDM collection issues, contact **UQ ITS** first; other SSH-service issues can go to [QRIScloud support](https://qriscloud.zendesk.com/hc/en-us/requests/new). Official [UQ RDM support guidance](https://www.qriscloud.org.au/support/qriscloud-documentation/93-using-qrisdata-collections) explains this route.
+Choose the log from the failed operation. The details (log) also show the saved log path. For UQ RDM collection issues, contact **UQ ITS** first; other SSH-service issues can go to [QRIScloud support](https://qriscloud.zendesk.com/hc/en-us/requests/new). Official [UQ RDM support guidance](https://www.qriscloud.org.au/support/qriscloud-documentation/93-using-qrisdata-collections) explains this route.
 
 Include your app version, username, Q number, operation, exact error, and relevant log. Review logs before sharing because paths and filenames can identify research material. Never include your private key, QSAC, or key passphrase.
 
