@@ -1,0 +1,187 @@
+from __future__ import annotations
+
+import time
+
+from PySide6.QtCore import QObject, Signal, Slot
+from PySide6.QtWidgets import QApplication
+
+from app.core.result_summary import NextStep, Outcome, summarize_result
+from app.gui.main_window import MainWindow
+
+
+def test_a_finished_transfer_counts_the_files_of_every_receipt_phase() -> None:
+    log = (
+        "Receipt checksums: 500 of 1,200 files\n"
+        "Receipt checksums: 1,200 of 1,200 files\n"
+        "Receipt checksums: 3 of 3 files\n"
+    )
+    result = summarize_result("Packaged upload", 0, log)
+    assert result.outcome is Outcome.DONE
+    assert result.headline == "Packaged upload finished. 1,203 file(s) copied."
+    assert result.next_step is NextStep.NONE
+
+
+def test_nothing_to_copy_and_dry_runs_say_so() -> None:
+    assert summarize_result("Upload", 0, "No files were transferred, so no receipt was written.\n").headline == (
+        "Upload finished. Nothing needed copying."
+    )
+    dry = summarize_result("Dry run", 0, "")
+    assert dry.headline == "Dry run finished. Nothing was changed."
+    assert "would be copied" in dry.advice
+
+
+def test_a_rejected_key_points_to_setup_whatever_the_code() -> None:
+    result = summarize_result("Download", 255, "user@ssh1: Permission denied (publickey).\n")
+    assert result.outcome is Outcome.FAILED
+    assert result.next_step is NextStep.SETUP
+    assert "QSAC" in result.advice
+
+
+def test_a_dropped_connection_offers_to_run_again() -> None:
+    result = summarize_result("Upload", 12, "")
+    assert result.outcome is Outcome.FAILED
+    assert result.next_step is NextStep.RUN_AGAIN
+    assert "tape" not in result.advice
+
+
+def test_a_download_timeout_mentions_tape() -> None:
+    assert "recall them first" in summarize_result("Download", 30, "").advice
+
+
+def test_packaged_and_synchronise_runs_are_finished_with_synchronise() -> None:
+    for label in ("Packaged upload", "Synchronise: download"):
+        for code in (130, 23, 12, 124):
+            assert summarize_result(label, code, "").next_step is NextStep.SYNCHRONISE, (label, code)
+
+
+def test_partial_and_vanished_files_are_warnings() -> None:
+    partial = summarize_result("Upload", 23, "")
+    assert partial.outcome is Outcome.WARNING
+    assert partial.next_step is NextStep.RUN_AGAIN
+    vanished = summarize_result("Upload", 24, "")
+    assert vanished.outcome is Outcome.WARNING
+    assert vanished.next_step is NextStep.NONE
+
+
+def test_other_codes_send_the_user_to_the_log() -> None:
+    result = summarize_result("Upload", 5, "")
+    assert result.headline == "Upload stopped with an error (code 5)."
+    assert result.next_step is NextStep.OPEN_LOG
+
+
+def test_stopped_and_full_destination() -> None:
+    assert summarize_result("Download", 130, "").headline == "Download was stopped."
+    full = summarize_result("Download", 11, "rsync: write failed: No space left on device (28)\n")
+    assert "full" in full.headline
+    assert full.next_step is NextStep.RUN_AGAIN
+
+
+# Result row in the main window ---------------------------------------------
+
+
+class _QuickWorker(QObject):
+    output = Signal(str)
+    finished = Signal(int)
+
+    def __init__(self, code: int, text: str = "") -> None:
+        super().__init__()
+        self.code = code
+        self.text = text
+
+    @Slot()
+    def run(self) -> None:
+        if self.text:
+            self.output.emit(self.text)
+        self.finished.emit(self.code)
+
+    @Slot()
+    def cancel(self) -> None:
+        pass
+
+
+def _window(monkeypatch, tmp_path) -> MainWindow:
+    monkeypatch.setenv("APPDATA", str(tmp_path))
+    QApplication.instance() or QApplication([])
+    window = MainWindow()
+    monkeypatch.setattr("app.gui.main_window.set_keep_awake", lambda on: True)
+    return window
+
+
+def _wait_until_idle(window: MainWindow) -> None:
+    deadline = time.monotonic() + 5
+    while window.current_thread is not None and time.monotonic() < deadline:
+        QApplication.processEvents()
+        time.sleep(0.005)
+    QApplication.processEvents()
+
+
+def test_run_again_repeats_the_same_operation(monkeypatch, tmp_path) -> None:
+    window = _window(monkeypatch, tmp_path)
+    runs: list[int] = []
+
+    def start(code: int) -> None:
+        runs.append(code)
+        window._start_worker(_QuickWorker(code), "Upload", show_result=True, run_again=lambda: start(0))
+
+    start(12)
+    _wait_until_idle(window)
+    assert not window.result_banner.isHidden()
+    assert window.result_button.text() == "Run again"
+    assert "connection to QRIScloud dropped" in window.result_label.text()
+
+    window.result_button.click()
+    assert window.result_banner.isHidden()  # A new run clears the old result.
+    _wait_until_idle(window)
+
+    assert runs == [12, 0]
+    assert window.result_label.text().startswith("Upload finished.")
+    assert window.result_button.isHidden()
+    window.close()
+
+
+def test_the_end_of_a_chain_is_reported_once(monkeypatch, tmp_path) -> None:
+    window = _window(monkeypatch, tmp_path)
+
+    def start_download(_worker: object, code: int) -> None:
+        window._start_worker(
+            _QuickWorker(0, "Receipt checksums: 4 of 4 files\n"), "Synchronise: download", clear_log=False, show_result=True
+        )
+
+    window._start_worker(_QuickWorker(0), "Synchronise: upload", after_finish=start_download, show_result=True)
+    _wait_until_idle(window)
+
+    assert window.result_label.text() == "Synchronise: download finished. 4 file(s) copied."
+    window.close()
+
+
+def test_operations_without_a_result_leave_the_row_hidden(monkeypatch, tmp_path) -> None:
+    window = _window(monkeypatch, tmp_path)
+    window._start_worker(_QuickWorker(1), "Rename")
+    _wait_until_idle(window)
+    assert window.result_banner.isHidden()
+    window.close()
+
+
+def test_without_run_again_the_button_is_hidden_and_a_profile_change_clears_the_row(monkeypatch, tmp_path) -> None:
+    window = _window(monkeypatch, tmp_path)
+    window._start_worker(_QuickWorker(12), "Collection copy", show_result=True)
+    _wait_until_idle(window)
+    assert not window.result_banner.isHidden()
+    assert window.result_button.isHidden()
+
+    window._profile_changed()
+    assert window.result_banner.isHidden()
+    window.close()
+
+
+def test_a_rejected_key_opens_setup(monkeypatch, tmp_path) -> None:
+    window = _window(monkeypatch, tmp_path)
+    opened: list[bool] = []
+    monkeypatch.setattr(window, "_open_setup_guide", lambda: opened.append(True))
+    window._start_worker(_QuickWorker(255, "Permission denied (publickey).\n"), "Download", show_result=True)
+    _wait_until_idle(window)
+
+    assert window.result_button.text() == "First-time setup…"
+    window.result_button.click()
+    assert opened == [True]
+    window.close()

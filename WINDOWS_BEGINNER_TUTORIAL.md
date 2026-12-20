@@ -285,11 +285,11 @@ Use a practice folder containing only a harmless text file. Do not start with yo
 
 A **dry run** previews a transfer. It does not copy file data or change destination files. rsync compares file size and modification time by default; a preview is not a byte-by-byte proof that two files are identical.
 
-**Checkpoint:** the comparison finishes with exit code **0**, and lists only the intended practice material. If it lists unexpected files, choose the correct local folder and compare again.
+**Checkpoint:** a green line under the progress bar says the dry run finished (exit code **0** in the Log), and lists only the intended practice material. If it lists unexpected files, choose the correct local folder and compare again.
 
 10. Click **Upload folder**. Review the confirmation again. Real transfers may update existing files with the same destination names. They do not delete extra destination files automatically.
 11. Click **Yes** and wait. Watch the progress and Log. Do not close the app or let the computer sleep.
-12. When the operation finishes with exit code **0**, click **Refresh** in Remote. Open the newly uploaded `QRIS practice upload` folder. Confirm that `hello-qris.txt` is there.
+12. When a green line under the progress bar says the upload finished, click **Refresh** in Remote. Open the newly uploaded `QRIS practice upload` folder. Confirm that `hello-qris.txt` is there.
 
 The upload also created a folder named `.qris-receipts` inside `QRIS practice upload`, both on your computer and on QRIScloud. It holds the receipt for this transfer. Step 11 explains how to read it.
 
@@ -433,7 +433,7 @@ The copy runs on the QRIScloud server, so your network speed does not matter. It
 
 ## 13. Troubleshooting checkpoints
 
-Read the **first specific error** in the Log as well as the final exit code. A nonzero exit code means an error or cancellation; do not assume a partly visible file is a complete transfer.
+Start with the coloured line under the progress bar: it says what happened and has a button for the next step (for example **Run again**, which continues where the transfer stopped). For details, read the **first specific error** in the Log as well as the final exit code. A nonzero exit code means an error or cancellation; do not assume a partly visible file is a complete transfer.
 
 ### Installation and key setup
 

@@ -565,6 +565,13 @@ Uploads, downloads and Synchronise downloads keep going without you:
 - When an operation that took a minute or more ends, a Windows notification
   appears and the taskbar button flashes.
 
+When a transfer ends, a coloured line under the progress bar says in plain
+words how it went (green: done, yellow: done with warnings or stopped, red:
+failed) and offers one next step: **Run again** for the same upload,
+download or collection copy (it continues where it stopped), **Synchronise…**
+for packaged uploads and Synchronise runs, **First-time setup…** when
+QRIScloud refused the key, or **Open log folder** for anything else.
+
 Collection ↔ Collection copies, tape recall and file actions are not retried.
 
 ## Logs
