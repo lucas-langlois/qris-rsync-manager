@@ -3551,9 +3551,13 @@ class MainWindow(QMainWindow):
         passphrase = self._get_session_passphrase(profile)
         if passphrase is None or not remote_files:
             return
+        # Recalled files are on disk afterwards: list their folders again so the tape colour goes.
+        folders = sorted({path.rsplit("/", 1)[0] or "/" for path in remote_files})
         self._start_worker(
             RecallMediciWorker(profile, remote_files, self.detected_ssh, passphrase=passphrase, batch_size=25),
             "Recall tape",
+            refresh_remote=True,
+            remote_cache_invalidations=[(profile, folder, False) for folder in folders],
             after_finish=after_finish,
             clear_log=after_finish is None,
         )
@@ -3566,9 +3570,14 @@ class MainWindow(QMainWindow):
             if code == 130:
                 return
             if status is None:
+                if ssh_key_was_rejected(self.log_output.toPlainText()[-5000:]):
+                    # The download would be refused too: one refused login is enough.
+                    self._show_result(summarize_result("Download", 255, "Permission denied (publickey)."))
+                    return
                 # The check is a courtesy: the download reports its own problems.
                 self._append_log("The tape check did not finish, so the download starts without it.\n")
                 start_download()
+                self.transfer_status_label.setText("Tape check did not finish; downloading without it.")
                 return
             if not status.needs_recall:
                 start_download()

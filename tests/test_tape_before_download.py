@@ -115,3 +115,27 @@ def test_dry_runs_skip_the_check(monkeypatch, tmp_path) -> None:
     )
     assert started[-1][1] == "Compare download"
     window.close()
+
+
+def test_a_refused_key_during_the_check_does_not_try_the_download(monkeypatch, tmp_path) -> None:
+    window, started = _window(monkeypatch, tmp_path)
+    _download(window, tmp_path)
+    window.log_output.append("u@ssh1.qriscloud.org.au: Permission denied (publickey).")
+    _finish_check(started, None, code=255)
+
+    assert started[-1][1] == "Check tape before download"
+    assert window.result_button.text() == "First-time setup…"
+    window.close()
+
+
+def test_a_recall_lists_its_folders_again_so_the_tape_colour_goes(monkeypatch, tmp_path) -> None:
+    window, started = _window(monkeypatch, tmp_path)
+    window._recall_files(window.current_profile(), ["/data/Q0101/a/x.jpg", "/data/Q0101/a/y.jpg", "/data/Q0101/b/z.jpg"])
+
+    _worker, label, kwargs = started[-1]
+    assert label == "Recall tape" and kwargs["refresh_remote"] is True
+    assert [(path, sub) for _profile, path, sub in kwargs["remote_cache_invalidations"]] == [
+        ("/data/Q0101/a", False),
+        ("/data/Q0101/b", False),
+    ]
+    window.close()
