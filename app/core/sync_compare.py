@@ -27,7 +27,7 @@ from .paths import (
 )
 from .profiles import Profile
 from .receipts import RECEIPT_DIR_NAME
-from .remote_dirs import build_remote_ssh_base
+from .remote_dirs import build_remote_ssh_base, is_on_tape
 
 
 MTIME_TOLERANCE_SECONDS = 2.0
@@ -38,6 +38,12 @@ class FileRecord:
     relative_path: str
     size: int
     modified_timestamp: float
+    # Allocated 512-byte blocks, for QRIScloud files only (None for local files).
+    blocks: int | None = None
+
+    @property
+    def on_tape(self) -> bool:
+        return self.blocks is not None and is_on_tape(self.size, self.blocks)
 
 
 @dataclass
@@ -187,7 +193,8 @@ def build_remote_manifest_command(
     remote_command = (
         f"cd {shlex.quote(clean_path)} && find . "
         f"\\( -path ./.afm -o -name {RECEIPT_DIR_NAME} \\) -prune -o "
-        "-type f -printf '%P\\t%s\\t%T@\\n'"
+        # %b (allocated blocks) shows which files are on tape, without reading them.
+        "-type f -printf '%P\\t%s\\t%T@\\t%b\\n'"
     )
     return [*build_remote_ssh_base(profile, ssh_path=ssh_path, batch_mode=batch_mode), remote_command]
 
@@ -215,12 +222,19 @@ def parse_remote_manifest_line(raw_line: str) -> FileRecord | None:
     line = raw_line[:-1] if raw_line.endswith("\n") else raw_line
     if not line.strip() or line.startswith("** WARNING:"):
         return None
-    parts = line.rsplit("\t", 2)
-    if len(parts) != 3 or not parts[0]:
-        return None
-    relative_path, size_text, modified_text = parts
+    blocks: int | None = None
+    parts = line.rsplit("\t", 3)
+    if len(parts) == 4 and parts[0] and parts[3].isdigit():
+        relative_path, size_text, modified_text, blocks_text = parts
+        blocks = int(blocks_text)
+    else:
+        # The older manifest, without block counts.
+        parts = line.rsplit("\t", 2)
+        if len(parts) != 3 or not parts[0]:
+            return None
+        relative_path, size_text, modified_text = parts
     try:
-        record = FileRecord(remote_name_as_windows(relative_path), int(size_text), float(modified_text))
+        record = FileRecord(remote_name_as_windows(relative_path), int(size_text), float(modified_text), blocks)
     except ValueError:
         return None
     return record

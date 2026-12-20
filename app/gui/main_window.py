@@ -117,6 +117,9 @@ from app.core.rsync_runner import RsyncRunner
 from app.core.ssh_test import run_ssh_test
 from app.core.sync_compare import (
     DOWNLOAD,
+    MODE_BOTH,
+    MODE_DOWNLOAD,
+    MODE_UPLOAD,
     UPLOAD,
     RemoteManifestCollector,
     build_remote_manifest_command,
@@ -1839,6 +1842,7 @@ class MainWindow(QMainWindow):
         self.profiles = profile_load.profiles
         self._profile_load_diagnostics = profile_load.diagnostics
         self._last_folders = load_last_folders()
+        self._sync_mode = MODE_BOTH  # Kept when Synchronise asks to compare again.
         # The listing started by open_remote_folder_on_start reports failure
         # quietly: nobody clicked anything, so no dialog.
         self._quiet_remote_request_id: int | None = None
@@ -2009,9 +2013,13 @@ class MainWindow(QMainWindow):
         self.transfer_scope_combo = QComboBox()
         self.transfer_scope_combo.addItem("Current folder", "folder")
         self.transfer_scope_combo.addItem("Selected items", "selected")
-        self.dry_run_button = QPushButton("Compare upload")
-        self.download_dry_run_button = QPushButton("Compare download")
-        self.build_selection_button = QPushButton("Synchronise…")
+        self.dry_run_button = QPushButton("Preview upload")
+        self.download_dry_run_button = QPushButton("Preview download")
+        # Synchronise is the main way to move files: compare, then tick what to copy.
+        self.send_sync_button = QPushButton("Send to QRIScloud…")
+        self.get_sync_button = QPushButton("Get from QRIScloud…")
+        self.build_selection_button = QPushButton("Synchronise both ways…")
+        self._result_sync_button = self.build_selection_button  # What the result row's Synchronise… opens.
         self.upload_button = QPushButton("Upload folder")
         self.recall_button = QPushButton("Recall from tape")
         self.tape_status_button = QPushButton("Check tape status")
@@ -2021,8 +2029,14 @@ class MainWindow(QMainWindow):
         self.stop_button.setEnabled(False)
         self.selection_status_label = QLabel("Current folder")
 
-        self.dry_run_button.setToolTip("Compare upload changes only; does not transfer or delete files.")
-        self.download_dry_run_button.setToolTip("Compare download changes only; does not transfer or delete files.")
+        self.dry_run_button.setToolTip("Preview an upload: shows what would be copied, changes nothing.")
+        self.download_dry_run_button.setToolTip("Preview a download: shows what would be copied, changes nothing.")
+        self.send_sync_button.setToolTip(
+            "Compare the two folders, then upload what is new or changed on this computer. Nothing is deleted."
+        )
+        self.get_sync_button.setToolTip(
+            "Compare the two folders, then download what is new or changed on QRIScloud. Nothing is deleted."
+        )
         self.build_selection_button.setToolTip(
             "Compare the local and QRIScloud folders side by side, then tick what to upload or download."
         )
@@ -2109,6 +2123,10 @@ class MainWindow(QMainWindow):
         self.mode_combo.currentIndexChanged.connect(self._mode_changed)
         self.remote_collection_combo.activated.connect(self._remote_collection_picked)
         self.collection_pane.pathChanged.connect(self._update_collection_exclusions)
+        # Keep the button tooltips naming the folders on screen.
+        self.collection_pane.pathChanged.connect(self._update_transfer_scope_ui)
+        self.local_folder_edit.textChanged.connect(self._update_transfer_scope_ui)
+        self.remote_path_edit.textChanged.connect(self._update_transfer_scope_ui)
         self.remote_path_edit.editingFinished.connect(self._sync_remote_collection_combo)
         self.collection_pane.busyChanged.connect(self._collection_pane_busy_changed)
         self.collection_pane.selectionChanged.connect(self._update_transfer_scope_ui)
@@ -2138,7 +2156,9 @@ class MainWindow(QMainWindow):
         pane.table.moveDropped.connect(lambda paths, target: self._move_remote_items_by_drop(paths, target, "left"))
         self.dry_run_button.clicked.connect(lambda: self._start_rsync(dry_run=True, direction="upload"))
         self.download_dry_run_button.clicked.connect(lambda: self._start_rsync(dry_run=True, direction="download"))
-        self.build_selection_button.clicked.connect(self._build_sync_selection)
+        self.build_selection_button.clicked.connect(lambda: self._build_sync_selection(MODE_BOTH))
+        self.send_sync_button.clicked.connect(lambda: self._build_sync_selection(MODE_UPLOAD))
+        self.get_sync_button.clicked.connect(lambda: self._build_sync_selection(MODE_DOWNLOAD))
         self.upload_button.clicked.connect(lambda: self._start_rsync(dry_run=False, direction="upload"))
         self.recall_button.clicked.connect(self._recall_medici)
         self.tape_status_button.clicked.connect(self._check_tape_status)
@@ -2221,9 +2241,19 @@ class MainWindow(QMainWindow):
         bar.addWidget(self.transfer_scope_combo)
         bar.addWidget(self.selection_status_label)
         bar.addStretch()
+        bar.addWidget(QLabel("Synchronise:"))
+        self.send_sync_button.setIcon(self.style().standardIcon(QStyle.SP_ArrowUp))
+        self.get_sync_button.setIcon(self.style().standardIcon(QStyle.SP_ArrowDown))
         self.build_selection_button.setIcon(self.style().standardIcon(QStyle.SP_BrowserReload))
-        bar.addWidget(self.build_selection_button)
+        for button in self._sync_buttons():
+            font = button.font()
+            font.setBold(True)
+            button.setFont(font)
+            bar.addWidget(button)
         return bar
+
+    def _sync_buttons(self) -> tuple[QPushButton, ...]:
+        return (self.send_sync_button, self.get_sync_button, self.build_selection_button)
 
     def _local_panel(self) -> QGroupBox:
         box = QGroupBox("Local")
@@ -3604,7 +3634,10 @@ class MainWindow(QMainWindow):
             after_finish=decide,
         )
 
-    def _build_sync_selection(self) -> None:
+    def _build_sync_selection(self, mode: str | None = None) -> None:
+        """Compare the folders, then open Synchronise with *mode* (both ways, send or get) preset."""
+        if mode is not None:
+            self._sync_mode = mode
         profile = self.current_profile()
         if not profile:
             return
@@ -3676,8 +3709,11 @@ class MainWindow(QMainWindow):
             remote_path,
             self,
             suggested_remote_path=self._suggested_sync_folder(plan, local_folder, remote_path),
+            mode=self._sync_mode,
         )
         outcome = dialog.exec()
+        if outcome in (SynchronizeDialog.RECOMPARE, SynchronizeDialog.RECOMPARE_SUGGESTED):
+            self._sync_mode = dialog.mode()  # Compare again keeps the direction chosen in the window.
         if outcome == SynchronizeDialog.RECOMPARE:
             self._build_sync_selection()
         elif outcome == SynchronizeDialog.RECOMPARE_SUGGESTED and dialog.suggested_remote_path:
@@ -3864,7 +3900,8 @@ class MainWindow(QMainWindow):
             return
         collections = self._collection_mode()
         self.left_stack.setCurrentIndex(1 if collections else 0)
-        self.build_selection_button.setVisible(not collections)
+        for button in self._sync_buttons():
+            button.setVisible(not collections)
         if collections:
             self.mode_hint_label.setText(
                 "Both panes use the selected profile's account. Copies run on QRIScloud and never delete files."
@@ -3918,6 +3955,14 @@ class MainWindow(QMainWindow):
             self.download_dry_run_button.setText("Compare right folder → left")
             self.download_button.setText("Copy right folder → left")
             self.selection_status_label.setText("Current folder")
+        # Server-side copies: both folders are on QRIScloud.
+        left = self.collection_pane.path_edit.text() or "the left folder"
+        right = self.remote_path_edit.text() or "the right folder"
+        what = "the selected items" if selected_scope else "the folder"
+        self.upload_button.setToolTip(f"Copy {what} from {left} to {right}, on the QRIScloud server. Nothing is deleted.")
+        self.download_button.setToolTip(f"Copy {what} from {right} to {left}, on the QRIScloud server. Nothing is deleted.")
+        self.dry_run_button.setToolTip(f"Show what a copy from {left} to {right} would do. Changes nothing.")
+        self.download_dry_run_button.setToolTip(f"Show what a copy from {right} to {left} would do. Changes nothing.")
         idle = (
             self.current_thread is None
             and self.compare_thread is None
@@ -4205,7 +4250,7 @@ class MainWindow(QMainWindow):
         if passphrase is None:
             return
         if direction == "upload" and archive_plan and archive_plan.groups:
-            label = "Packaged upload dry run" if dry_run else "Packaged upload"
+            label = "Preview packaged upload" if dry_run else "Packaged upload"
             self._start_worker(
                 PackagedUploadWorker(
                     profile,
@@ -4270,7 +4315,7 @@ class MainWindow(QMainWindow):
 
         if dry_run:
             action = f"{direction}_dry_run"
-            label = "Compare download" if direction == "download" else "Dry run"
+            label = "Preview download" if direction == "download" else "Preview upload"
         else:
             action = direction
             label = "Download" if direction == "download" else "Upload"
@@ -4568,6 +4613,8 @@ class MainWindow(QMainWindow):
         summary = None
         if show_result and not self._close_after_stop:
             summary = summarize_result(label, exit_code, self.log_output.toPlainText()[-20000:])
+            # After an upload, finishing it means sending, not both ways.
+            self._result_sync_button = self.send_sync_button if "upload" in label.lower() else self.build_selection_button
             self._show_result(summary, run_again)
         if (summary is not None and summary.show_log) or (summary is None and exit_code not in (0, 130)):
             # The log holds the answer (a comparison, an unexplained failure); not remembered.
@@ -4632,13 +4679,14 @@ class MainWindow(QMainWindow):
         self.result_banner.hide()
         self._result_step = NextStep.NONE
         self._result_run_again = None
+        self._result_sync_button = self.build_selection_button
 
     def _result_next_step(self) -> None:
         step, run_again = self._result_step, self._result_run_again
         if step is NextStep.RUN_AGAIN and run_again is not None:
             run_again()
         elif step is NextStep.SYNCHRONISE:
-            self.build_selection_button.click()
+            self._result_sync_button.click()
         elif step is NextStep.SETUP:
             self._open_setup_guide()
         elif step is NextStep.OPEN_LOG:
@@ -4757,7 +4805,8 @@ class MainWindow(QMainWindow):
         self.remote_delete_button.setEnabled(not running and self.remote_thread is None)
         self.dry_run_button.setEnabled(not running)
         self.download_dry_run_button.setEnabled(not running)
-        self.build_selection_button.setEnabled(not running and self.compare_thread is None)
+        for button in self._sync_buttons():
+            button.setEnabled(not running and self.compare_thread is None)
         self.upload_button.setEnabled(not running)
         self.recall_button.setEnabled(not running)
         self.tape_status_button.setEnabled(not running)
@@ -4785,7 +4834,8 @@ class MainWindow(QMainWindow):
         self.download_dry_run_button.setEnabled(not busy and self.current_thread is None and self.compare_thread is None)
         self.upload_button.setEnabled(not busy and self.current_thread is None and self.compare_thread is None)
         self.download_button.setEnabled(not busy and self.current_thread is None and self.compare_thread is None)
-        self.build_selection_button.setEnabled(not busy and self.current_thread is None and self.compare_thread is None)
+        for button in self._sync_buttons():
+            button.setEnabled(not busy and self.current_thread is None and self.compare_thread is None)
         self.recall_button.setEnabled(not busy and self.current_thread is None and self.compare_thread is None)
         self.tape_status_button.setEnabled(not busy and self.current_thread is None and self.compare_thread is None)
         self._update_mode_controls()
@@ -4798,7 +4848,8 @@ class MainWindow(QMainWindow):
         self.ssh_button.setEnabled(not running and self.current_thread is None)
         self.dry_run_button.setEnabled(not running and self.current_thread is None)
         self.download_dry_run_button.setEnabled(not running and self.current_thread is None)
-        self.build_selection_button.setEnabled(not running and self.current_thread is None)
+        for button in self._sync_buttons():
+            button.setEnabled(not running and self.current_thread is None)
         self.upload_button.setEnabled(not running and self.current_thread is None)
         self.local_new_folder_button.setEnabled(not running and self.current_thread is None)
         self.local_rename_button.setEnabled(not running and self.current_thread is None)
@@ -4825,17 +4876,27 @@ class MainWindow(QMainWindow):
         if selected_scope:
             self.upload_button.setText(f"Upload selected items ({len(local_items):,})")
             self.download_button.setText(f"Download selected files ({len(remote_files):,})")
-            self.dry_run_button.setText(f"Compare selected items ({len(local_items):,})")
-            self.download_dry_run_button.setText(f"Compare selected files ({len(remote_files):,})")
+            self.dry_run_button.setText(f"Preview upload ({len(local_items):,})")
+            self.download_dry_run_button.setText(f"Preview download ({len(remote_files):,})")
             self.selection_status_label.setText(
                 f"Selected: {len(local_items):,} local item(s) · {len(remote_files):,} remote file(s)"
             )
         else:
             self.upload_button.setText("Upload folder")
             self.download_button.setText("Download folder")
-            self.dry_run_button.setText("Compare upload folder")
-            self.download_dry_run_button.setText("Compare download folder")
+            self.dry_run_button.setText("Preview upload")
+            self.download_dry_run_button.setText("Preview download")
             self.selection_status_label.setText("Current folder")
+        # Say where things go: the confirmation repeats it before anything runs.
+        local = self.local_folder_edit.text() or "this computer"
+        remote = self.remote_path_edit.text() or "QRIScloud"
+        what = "the selected items" if selected_scope else "this folder"
+        self.upload_button.setToolTip(f"Copy {what} from {local} to {remote} on QRIScloud. Nothing is deleted.")
+        self.download_button.setToolTip(f"Copy {what} from {remote} on QRIScloud to {local}. Nothing is deleted.")
+        self.dry_run_button.setToolTip(f"Show what an upload from {local} to {remote} would copy. Changes nothing.")
+        self.download_dry_run_button.setToolTip(
+            f"Show what a download from {remote} to {local} would copy. Changes nothing."
+        )
 
         idle = self.current_thread is None and self.compare_thread is None and self.remote_thread is None
         self.upload_button.setEnabled(idle and (not selected_scope or bool(local_items)))
