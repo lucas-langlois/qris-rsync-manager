@@ -3547,13 +3547,61 @@ class MainWindow(QMainWindow):
             after_finish=show_result,
         )
 
-    def _recall_files(self, profile: Profile, remote_files: list[str]) -> None:
+    def _recall_files(self, profile: Profile, remote_files: list[str], after_finish=None) -> None:
         passphrase = self._get_session_passphrase(profile)
         if passphrase is None or not remote_files:
             return
+        # Recalled files are on disk afterwards: list their folders again so the tape colour goes.
+        folders = sorted({path.rsplit("/", 1)[0] or "/" for path in remote_files})
         self._start_worker(
             RecallMediciWorker(profile, remote_files, self.detected_ssh, passphrase=passphrase, batch_size=25),
             "Recall tape",
+            refresh_remote=True,
+            remote_cache_invalidations=[(profile, folder, False) for folder in folders],
+            after_finish=after_finish,
+            clear_log=after_finish is None,
+        )
+
+    def _check_tape_before_download(self, profile: Profile, paths: list[str], passphrase: str, start_download) -> None:
+        """Check (read-only) which files to download are on tape, then download, recall or stop."""
+
+        def decide(worker, code: int) -> None:
+            status = worker.result
+            if code == 130:
+                return
+            if status is None:
+                if ssh_key_was_rejected(self.log_output.toPlainText()[-5000:]):
+                    # The download would be refused too: one refused login is enough.
+                    self._show_result(summarize_result("Download", 255, "Permission denied (publickey)."))
+                    return
+                # The check is a courtesy: the download reports its own problems.
+                self._append_log("The tape check did not finish, so the download starts without it.\n")
+                start_download()
+                self.transfer_status_label.setText("Tape check did not finish; downloading without it.")
+                return
+            if not status.needs_recall:
+                start_download()
+                return
+            dialog = TapeStatusDialog(status, paths, self, default_username=profile.username, offer_download=True)
+            outcome = dialog.exec()
+            if outcome == TapeStatusDialog.DOWNLOAD_ANYWAY:
+                start_download()
+            elif outcome == QDialog.Accepted:
+
+                def download_after_recall(_worker, recall_code: int) -> None:
+                    if recall_code == 0:
+                        start_download()
+
+                self._recall_files(
+                    profile, [item.path for item in status.needs_recall], after_finish=download_after_recall
+                )
+            elif outcome == TapeStatusDialog.BUNYA_SUBMIT and dialog.created_job and dialog.submit_settings:
+                self._submit_bunya_job(dialog.submit_settings, *dialog.created_job)
+
+        self._start_worker(
+            TapeStatusWorker(profile, paths, self.detected_ssh, passphrase=passphrase),
+            "Check tape before download",
+            after_finish=decide,
         )
 
     def _build_sync_selection(self) -> None:
@@ -4227,8 +4275,16 @@ class MainWindow(QMainWindow):
             action = direction
             label = "Download" if direction == "download" else "Upload"
 
-        def start_transfer() -> None:
+        tape_paths = [entry.path for entry in selected_remote_files] or [remote_transfer_path]
+
+        def start_transfer(tape_checked: bool = False, clear_log: bool = True) -> None:
             # Run again repeats this exact transfer, not what the panes show now.
+            if direction == "download" and not dry_run and not tape_checked:
+                # Files on tape stall a download for hours; find out first.
+                self._check_tape_before_download(
+                    profile, tape_paths, passphrase, lambda: start_transfer(tape_checked=True, clear_log=False)
+                )
+                return
             self._start_worker(
                 FallbackCommandWorker(
                     profile,
@@ -4252,6 +4308,7 @@ class MainWindow(QMainWindow):
                 ),
                 show_result=True,
                 run_again=start_transfer,
+                clear_log=clear_log,
             )
 
         start_transfer()

@@ -466,7 +466,7 @@ Start with the coloured line under the progress bar: it says what happened and h
 | Backing up a large shared workspace | Upload one top-level folder at a time. To resume or refresh it later, use **Synchronise…**, which skips archives already up to date. |
 | Upload reports quota or too many files | Contact the collection owner/support. Group suitable files into archives; do not delete shared files to make room without agreement. |
 | Log warns that the receipt could not be saved or uploaded | The transfer itself still completed. Check that you can write to the local folder. Any copy reported as saved is still valid. |
-| Download waits a long time or reports I/O errors | Some data may need retrieval from tape. Select the files or folder, then choose **Tape status and recall → Check tape status…** under the QRIScloud pane. It shows what is on tape and offers to recall it; recalling does not download. Contact support for persistent delays. |
+| Download waits a long time or reports I/O errors | Some data may need retrieval from tape. Files on tape show in blue-grey, typed **File on tape**, and the app offers to recall them when you start a download. Select the files or folder, then choose **Tape status and recall → Check tape status…** under the QRIScloud pane. It shows what is on tape and offers to recall it; recalling does not download. Contact support for persistent delays. |
 
 **Need to stop?** Click **Stop** and wait for cancellation to finish. Source files remain; partial destination files can remain too. Compare the same source/destination again before retrying. Packaged uploads can retry interrupted connections automatically; authentication failures need correction rather than repeated retries.
 

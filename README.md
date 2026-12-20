@@ -442,6 +442,16 @@ How it works and what to expect:
 
 ## Recall from Tape
 
+Files on tape show in blue-grey in the QRIScloud pane, with **File on tape** as
+their type. The listing reads only each file's size and disk blocks, so looking
+never starts a recall.
+
+Before every real download, the app checks the same way which of the files to
+download are on tape. If none are, the download starts at once. If some are,
+the tape status window opens with three choices: **Recall now, then download**
+(the download starts when the recall finishes), **Submit to Bunya** (download
+later), or **Download anyway**. Comparisons skip this check.
+
 The tape actions are in the **Tape status and recall ▾** menu, under the QRIScloud pane.
 
 Choose **Check tape status…** to find out whether files are ready to download or
