@@ -144,6 +144,8 @@ from app.gui.sync_dialog import SynchronizeDialog
 from app.core.bunya import BunyaJob, record_job
 from app.gui.recall_jobs import RecallJobsDialog
 from app.gui.tape_status import BunyaSubmitWorker, TapeStatusDialog, TapeStatusWorker
+from app.gui.archive_extract import ArchiveExtractDialog, ArchiveExtractWorker, ArchiveInfoWorker
+from app.core.archive_extract import is_archive_path
 from app.gui.collection_pane import (
     CollectionPane,
     exclude_collection,
@@ -605,6 +607,7 @@ class UploadAnalysisWorker(QObject):
 
 _TAR_STEP = re.compile(r"Creating (.+?): approximately (\d{1,3})% written")
 _RECEIPT_STEP = re.compile(r"Receipt checksums: ([\d,]+) of ([\d,]+) files")
+_ARCHIVE_GET_STEP = re.compile(r"Getting files from the archive: ([\d,]+) of ([\d,]+) files, (\d{1,3})%")
 
 
 def _app_step_progress(text: str) -> tuple[int, str, bool] | None:
@@ -620,6 +623,8 @@ def _app_step_progress(text: str) -> tuple[int, str, bool] | None:
         done, total = (int(group.replace(",", "")) for group in match.groups())
         if total:
             found = (done * 100 // total, f"Checking files for the receipt: {match.group(1)} of {match.group(2)}", False)
+    for match in _ARCHIVE_GET_STEP.finditer(text):
+        found = (min(int(match.group(3)), 100), f"Getting files from the archive: {match.group(1)} of {match.group(2)}", True)
     return found
 
 
@@ -1536,7 +1541,7 @@ class SyncCompareWorker(QObject):
                 return
 
             self.output.emit(f"QRIScloud folder: {len(remote_manifest):,} files.\n")
-            plan = build_sync_plan(local_scan.records, remote_manifest, local_scan.archives)
+            plan = build_sync_plan(local_scan.records, remote_manifest, local_scan.archives, extracted=local_scan.extracted)
             if self._cancelled.is_set():
                 self._finish(None, "Sync comparison was cancelled.")
                 return
@@ -2743,6 +2748,9 @@ class MainWindow(QMainWindow):
                 PaneAction("Paste (move here)", ("Ctrl+V",), lambda: self._paste_items(right),
                            lambda: self.remote_move_button.isEnabled() and self._has_cut_items(right)),
                 None,
+                PaneAction("Get files from this archive…", (), self._get_from_archive,
+                           lambda: self.download_button.isEnabled() and self._selected_archive_entry() is not None),
+                None,
                 PaneAction("Copy path", ("Ctrl+Shift+C",), lambda: copy_paths(right), lambda: True),
                 PaneAction("Delete…", ("Delete",), lambda: self._remote_delete_selected(right),
                            lambda: self.remote_delete_button.isEnabled() and has_remote_selection(right)),
@@ -3133,6 +3141,99 @@ class MainWindow(QMainWindow):
         if item.data(0, IS_DIR_ROLE):
             path = str(item.data(0, PATH_ROLE))
             QTimer.singleShot(0, lambda path=path: self._navigate_remote_path(path))
+        elif is_archive_path(str(item.data(0, PATH_ROLE) or "")) and self.download_button.isEnabled():
+            QTimer.singleShot(0, self._get_from_archive)
+
+    # Getting files out of an app archive -----------------------------------
+
+    def _selected_archive_entry(self) -> RemoteEntry | None:
+        selected = self._selected_remote_entries()
+        if len(selected) == 1 and not selected[0].is_dir and is_archive_path(selected[0].path):
+            return selected[0]
+        return None
+
+    def _archive_destination(self, entry: RemoteEntry) -> Path | None:
+        """The local folder shown on the left, plus the subfolder the archive sits in on QRIScloud."""
+        if self._collection_mode():
+            return None
+        local_root = Path(self.local_folder_edit.text().strip()).expanduser()
+        if not self.local_folder_edit.text().strip() or not local_root.is_dir():
+            return None
+        base = (self.remote_path_edit.text().strip().rstrip("/") or "") + "/"
+        relative = entry.path[len(base):] if entry.path.startswith(base) else entry.name
+        parent = relative.rsplit("/", 1)[0] if "/" in relative else ""
+        return local_root.joinpath(*parent.split("/")) if parent else local_root
+
+    def _get_from_archive(self) -> None:
+        entry = self._selected_archive_entry()
+        profile = self.current_profile()
+        if entry is None or not profile:
+            return
+        errors = self._profile_errors(profile, require_rsync=False)
+        if errors:
+            self._show_errors(errors)
+            return
+        destination = self._archive_destination(entry)
+        if destination is None:
+            self._show_errors(["Choose an existing folder on this computer (left pane) to get the files into."])
+            return
+        if entry.on_tape:
+            self._recall_archive(profile, [(entry.path, entry.size, entry.blocks or 0)])
+            return
+        passphrase = self._get_session_passphrase(profile)
+        if passphrase is None:
+            return
+
+        def after_info(worker, code: int) -> None:
+            if code != 0:
+                if worker.problem:
+                    QMessageBox.warning(self, "Get files from archive", worker.problem)
+                return
+            if worker.on_tape:
+                self._recall_archive(profile, worker.on_tape)
+                return
+            dialog = ArchiveExtractDialog(entry.path, worker.members or [], destination, self)
+            if dialog.exec() != QDialog.Accepted:
+                return
+            self._start_archive_extract(profile, entry.path, dialog.chosen(), destination, passphrase)
+
+        self._start_worker(
+            ArchiveInfoWorker(profile, entry.path, self.detected_ssh, passphrase=passphrase),
+            "Read archive list",
+            after_finish=after_info,
+        )
+
+    def _start_archive_extract(self, profile: Profile, tar_path: str, members, destination: Path, passphrase: str) -> None:
+        def start(clear_log: bool = True) -> None:
+            self._start_worker(
+                ArchiveExtractWorker(profile, tar_path, members, destination, self.detected_ssh, passphrase=passphrase),
+                "Download from archive",
+                refresh_local=True,
+                clear_log=clear_log,
+                show_result=True,
+                run_again=start,
+            )
+
+        start(clear_log=False)
+
+    def _recall_archive(self, profile: Profile, files: list[tuple[str, int, int]]) -> None:
+        """An archive or its inventory is on tape: offer the usual recall choices."""
+        status = TapeStatus()
+        for path, size, blocks in files:
+            status.add(TapeFile(path, size, blocks))
+        QMessageBox.information(
+            self,
+            "Archive on tape",
+            "This archive is on tape. Getting files from it reads the whole archive, "
+            "so it must be recalled first. The next window offers the recall; "
+            "open the archive again once it is back on disk.",
+        )
+        dialog = TapeStatusDialog(status, [files[0][0]], self, default_username=profile.username)
+        outcome = dialog.exec()
+        if outcome == QDialog.Accepted:
+            self._recall_files(profile, [file.path for file in status.needs_recall])
+        elif outcome == TapeStatusDialog.BUNYA_SUBMIT and dialog.created_job and dialog.submit_settings:
+            self._submit_bunya_job(dialog.submit_settings, *dialog.created_job)
 
     def _navigate_remote_path(self, path: str) -> None:
         target = path.strip().rstrip("/") or "/"
@@ -4786,7 +4887,7 @@ class MainWindow(QMainWindow):
     def _cancel_current(self) -> None:
         if isinstance(
             self.current_worker,
-            (CommandWorker, SshTestWorker, RecallMediciWorker, FolderScanWorker, UploadAnalysisWorker, PackagedUploadWorker, LocalDeleteWorker, LocalMoveWorker, TapeStatusWorker, BunyaSubmitWorker),
+            (CommandWorker, SshTestWorker, RecallMediciWorker, FolderScanWorker, UploadAnalysisWorker, PackagedUploadWorker, LocalDeleteWorker, LocalMoveWorker, TapeStatusWorker, BunyaSubmitWorker, ArchiveInfoWorker, ArchiveExtractWorker),
         ):
             if isinstance(self.current_worker, (LocalDeleteWorker, LocalMoveWorker)):
                 self._append_log("\nThe current local filesystem operation cannot be interrupted safely.\n")

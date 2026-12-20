@@ -6,7 +6,7 @@ import os
 import stat as stat_module
 import tempfile
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
 
@@ -17,6 +17,7 @@ from .archive_upload import (
     analyze_upload_tree,
     archive_expectations,
 )
+from .archive_extract import read_extract_records
 from .file_scan import CancelSignal, FolderScan
 from .paths import (
     app_data_dir,
@@ -155,6 +156,8 @@ class LocalSyncScan:
     archives: list[ArchiveFolderExpectation]
     plan: UploadArchivePlan | None
     cancelled: bool = False
+    # Files got from archives on QRIScloud: {path: (archive path, bytes, mtime ns)}.
+    extracted: dict[str, tuple[str, int, int]] = field(default_factory=dict)
 
 
 def scan_local_for_sync(
@@ -169,17 +172,26 @@ def scan_local_for_sync(
     """
     root = Path(local_folder).expanduser().resolve()
     records: dict[str, FileRecord] = {}
+    extracted: dict[str, tuple[str, int, int]] = {}
 
     def add_file(snapshot) -> None:
         relative = snapshot.path.relative_to(root).as_posix()
         records[relative] = FileRecord(relative, snapshot.size, snapshot.modified_ns / 1_000_000_000)
 
+    def add_extract_records(folder: Path) -> None:
+        relative = folder.relative_to(root).as_posix()
+        prefix = "" if relative == "." else f"{relative}/"
+        for record in read_extract_records(folder):
+            extracted[prefix + record.name] = (prefix + record.archive_name, record.size, record.modified_ns)
+
     try:
-        plan = analyze_upload_tree(root, cancel_event, progress_callback, file_callback=add_file)
+        plan = analyze_upload_tree(
+            root, cancel_event, progress_callback, file_callback=add_file, receipt_folder_callback=add_extract_records
+        )
         archives = archive_expectations(plan, cancel_event)
     except ArchiveCancelled:
         return LocalSyncScan(records, [], None, cancelled=True)
-    return LocalSyncScan(records, archives, plan)
+    return LocalSyncScan(records, archives, plan, extracted=extracted)
 
 
 def build_remote_manifest_command(
@@ -382,6 +394,8 @@ class SyncPlan:
     items: list[SyncItem]
     identical_files: int = 0
     identical_archives: int = 0
+    # Files here that were got from an archive still on QRIScloud: never sent back.
+    from_archive_files: int = 0
 
     def apply_mode(self, mode: str) -> None:
         """Reset every row to the default tick and direction for *mode*."""
@@ -424,13 +438,31 @@ def build_sync_plan(
     archives: Iterable[ArchiveFolderExpectation] = (),
     mode: str = MODE_BOTH,
     mtime_tolerance_seconds: float = MTIME_TOLERANCE_SECONDS,
+    extracted: dict[str, tuple[str, int, int]] | None = None,
 ) -> SyncPlan:
-    """Compare two file lists, treating automatic-archive folders as one row each."""
+    """Compare two file lists, treating automatic-archive folders as one row each.
+
+    *extracted* lists files got from archives (``LocalSyncScan.extracted``).
+    While such a file is unchanged and its archive is still on QRIScloud, it
+    is already stored there: it is neither sent loose nor packed into a
+    smaller archive that would replace the full one.
+    """
     local = {path: record for path, record in local.items() if not _is_receipt_path(path)}
     remote = {path: record for path, record in remote.items() if not _is_receipt_path(path)}
     items: list[SyncItem] = []
     identical_files = 0
     identical_archives = 0
+    from_archive: set[str] = set()
+    for path, (archive_path, size, modified_ns) in (extracted or {}).items():
+        record = local.get(path)
+        if (
+            record is not None
+            and archive_path in remote
+            and record.size == size
+            and abs(record.modified_timestamp - modified_ns / 1_000_000_000) <= mtime_tolerance_seconds
+        ):
+            from_archive.add(path)
+    from_archive_files = 0
     archived_members: set[str] = set()
     archive_files: set[str] = set()
 
@@ -472,6 +504,9 @@ def build_sync_plan(
         if matching == len(archive.parts):
             identical_archives += 1
             continue
+        if archive.member_paths and from_archive.issuperset(archive.member_paths):
+            from_archive_files += len(archive.member_paths)
+            continue
         if differs:
             status = SyncStatus.ARCHIVE_SHRUNK if _remote_archive_holds_more(archive, remote) else SyncStatus.ARCHIVE_CHANGED
         elif present or matching:
@@ -485,6 +520,9 @@ def build_sync_plan(
             continue
         local_record = local.get(path)
         remote_record = remote.get(path)
+        if path in from_archive and remote_record is None:
+            from_archive_files += 1
+            continue
         if local_record is not None and remote_record is not None:
             same_time = abs(local_record.modified_timestamp - remote_record.modified_timestamp) <= mtime_tolerance_seconds
             if same_time and local_record.size == remote_record.size:
@@ -502,7 +540,7 @@ def build_sync_plan(
             status = SyncStatus.REMOTE_ARCHIVE if _is_archive_file(path) else SyncStatus.REMOTE_ONLY
         items.append(SyncItem(path=path, status=status, local=local_record, remote=remote_record))
 
-    plan = SyncPlan(items, identical_files, identical_archives)
+    plan = SyncPlan(items, identical_files, identical_archives, from_archive_files)
     plan.apply_mode(mode)
     return plan
 

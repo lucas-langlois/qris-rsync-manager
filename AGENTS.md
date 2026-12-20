@@ -171,6 +171,15 @@ Remote and local file management already exists. Keep the current guardrails whe
 
 Do not add chmod, mirror, or `--delete` behavior. Any new destructive action needs a confirmation at least as strong as the existing ones.
 
+**Get files from this archive…** (`app/core/archive_extract.py`, `app/gui/archive_extract.py`) runs GNU tar on QRIScloud: `tar -xf ARCHIVE --no-wildcards --null -T - --to-command=...` with the ticked names on stdin, NUL-separated. Each member comes back as `size NUL mtime NUL name NUL data` (checked live with GNU tar 1.26 on 20 Dec 2026: odd names, `LC_ALL=C`, a missing name gives exit 2, and killing ssh ends the remote tar). Keep these rules:
+
+- Treat the stream as untrusted (`ArchiveStreamWriter`). Write only names that were asked for, that are bare names (`is_safe_member_name`) and whose size matches the inventory.
+- Write to `.qris-receipts/incoming`, set the time, then rename. Never replace an existing local file (`choose_members` keeps a different one and reports it).
+- Retry while Windows reports the file busy (`_retry_while_busy`); a new file was held open by something within milliseconds of closing.
+- Check the `.tar` and its inventory for tape (`build_archive_info_command`, `find -printf`) before reading either, and route a stub to the tape recall.
+- Inventory comments are only the lines before the column titles; a member may be named `#1.jpg`.
+- Record every file got in `.qris-receipts/from-archives.tsv`. `build_sync_plan(extracted=...)` skips a recorded, unchanged file while its archive is still on QRIScloud, both as a loose row and as a smaller archive that would replace the full one.
+
 Medici tape recall (`app/core/medici.py`) only requests retrieval. It does not download files.
 
 **Check tape status** (`build_tape_status_command`, `app/gui/tape_status.py`) must stay read-only: it lists size and allocated blocks with `find -printf` and never opens file data, because reading a file on tape starts a recall. A file over 4 KB that uses less than half its size on disk is on tape: tape stubs use 0-1 blocks (checked live on /data/Q5722, a 7.7 MB photo on tape used 1 block). Files of 4 KB or less are always counted as on disk, because GPFS keeps them in the inode. The rule is `is_on_tape` in `app/core/remote_dirs.py`; remote listings include `%b` so panes mark files on tape (`RemoteEntry.on_tape`, `TAPE_COLOUR`). Real downloads from `_start_resolved_rsync` first run `TapeStatusWorker` (`_check_tape_before_download`); a failed check never blocks the download, Stop does. Synchronise downloads are not checked separately: the Synchronise window already shows which ticked downloads are on tape.

@@ -569,7 +569,8 @@ Automatic archives are handled the same way as **Upload folder**:
   reason (made by hand, or its inventory deleted) is treated the same way.
 - Archives that exist only on QRIScloud start unticked, are left out of
   **Tick all**, and are counted at the top ("2 archive(s) kept only on
-  QRIScloud"). Downloading one copies the `.tar`; the app does not unpack it.
+  QRIScloud"). Downloading one copies the whole `.tar`; to unpack it, or to
+  get only some of its files, use **Get files from this archive…** (below).
 
 **Keeping raw data only on QRIScloud.** To archive a folder (for example raw
 imagery), send it, check the result line, then delete it on this computer.
@@ -579,6 +580,30 @@ with the same name: use a new folder name, or the next **Send** offers to
 replace the archive. **Upload folder** does not compare first and replaces
 archives without asking; use **Send** for folders already archived on
 QRIScloud.
+
+**Getting files back from an archive.** Right-click a `.tar` in the QRIScloud
+pane and choose **Get files from this archive…** (or double-click it). The app
+reads the archive's inventory and lists its files; tick the ones you need, or
+**Tick all** to unpack everything. QRIScloud's own `tar` sends only the ticked
+files, so the rest of a large archive never crosses the network. They go into
+the folder open on the left, inside the same subfolder the archive sits in on
+QRIScloud, with their original modified times. Details:
+
+- Only archives made by this app (with a `.inventory.txt` beside them) open.
+- If the archive or its inventory is on tape, the app offers a recall first:
+  getting any file reads the whole archive.
+- Files already here with the same size and time are skipped, so after a
+  **Stop** or a lost connection, **Run again** carries on. A different file
+  with the same name is never replaced; the result names it.
+- Files are written to `.qris-receipts\incoming` first and moved into place
+  only when complete.
+- The app notes each file in `.qris-receipts\from-archives.tsv` in that
+  folder. While the file is unchanged and its archive is still on QRIScloud,
+  Synchronise counts it ("got from an archive on QRIScloud, not sent back")
+  instead of uploading a loose copy or offering to replace the full archive
+  with a smaller one. Once you edit the file, it is sent like any new file.
+- About 200 files a second come out of an archive (one small shell per file on
+  QRIScloud), so unpacking 150,000 files takes about 12 minutes.
 
 Nothing is ever deleted on either side. Files that exist on only one side are
 copied across or left alone.
