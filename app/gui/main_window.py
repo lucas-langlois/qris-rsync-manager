@@ -26,6 +26,7 @@ from PySide6.QtWidgets import (
     QMenu,
     QToolButton,
     QStyle,
+    QSystemTrayIcon,
     QGroupBox,
     QHBoxLayout,
     QAbstractItemView,
@@ -65,6 +66,7 @@ from app.core.archive_upload import (
     subset_upload_plan,
 )
 from app.core.first_setup import detect_ssh_keygen, passphrase_opens_key
+from app.core.keep_awake import set_keep_awake
 from app.core.last_folders import load_last_folders, save_last_folders, start_remote_path
 from app.core.logging_utils import new_log_file
 from app.core.file_scan import FolderScan, scan_folder
@@ -145,6 +147,177 @@ from app.gui.remote_browser_dialog import RemoteBrowserDialog, RemoteListWorker
 from app.gui.setup_guide_dialog import SetupGuideDialog
 
 
+class TransferRetryMixin:
+    """Host checks, waits and retries shared by the workers that run rsync transfers.
+
+    The worker provides profile, passphrase, ssh_path, runner, output, _cancelled,
+    _log_file and _collector.
+    """
+
+    # Do not include SSH's generic 255: it can mean an authentication failure,
+    # and repeatedly retrying a rejected key can trigger QRIScloud throttling.
+    RETRYABLE_RSYNC_EXIT_CODES = frozenset({10, 12, 30, 35})
+    RETRY_DELAYS_SECONDS = (10, 30, 60)
+    # Waits before checking QRIScloud again when no host answers before a
+    # transfer starts (a batch or the loose pass). Seen on 8 Dec 2026: both
+    # hosts timed out once between batches and the rest of the upload was
+    # abandoned. Only connection timeouts and refusals wait, never
+    # authentication failures.
+    HOST_WAIT_SECONDS = (60, 180, 300)
+
+    def _available_profile(
+        self,
+        phase: str = "before packaged upload",
+        avoid_host: str | None = None,
+    ) -> Profile | None:
+        self._host_checks_retryable = True
+        hosts = fallback_hosts(self.profile)
+        if avoid_host and len(hosts) > 1:
+            hosts = [host for host in hosts if host != avoid_host] + [host for host in hosts if host == avoid_host]
+        for host in hosts:
+            if self._cancelled.is_set():
+                self._emit(f"Cancelled {phase}.\n")
+                return None
+            attempt = profile_with_host(self.profile, host)
+            self._emit(f"Checking {host} {phase}...\n")
+            result = run_ssh_test(
+                attempt,
+                ssh_path=self.ssh_path,
+                passphrase=self.passphrase,
+                timeout=30,
+                cancel_event=self._cancelled,
+            )
+            if self._cancelled.is_set():
+                self._emit(f"Cancelled {phase}.\n")
+                return None
+            if result.returncode == 0:
+                self._emit(f"Using {host} {phase}.\n")
+                return attempt
+            self._emit(f"{host} unavailable: exit code {result.returncode}\n")
+            if result.output:
+                self._emit(result.output + ("" if result.output.endswith("\n") else "\n"))
+            # SSH uses 255 for both network and authentication failures. Only
+            # retry known connection failures; leave ambiguous failures alone.
+            transient = result.returncode == 124 or (
+                result.returncode == 255
+                and any(text in result.output.lower() for text in (
+                    "connection timed out", "connection refused", "connection reset",
+                    "network is unreachable", "no route to host",
+                    "temporary failure in name resolution",
+                ))
+            )
+            if not transient:
+                self._host_checks_retryable = False
+            if ssh_key_was_rejected(result.output):
+                break  # The other host would refuse the same key: one failed login, not two.
+        self._emit(f"No QRIScloud SSH host was available {phase}.\n")
+        return None
+
+    def _wait_for_host(self, phase: str) -> Profile | None:
+        """Check QRIScloud again after waiting, when no host answered in time.
+
+        Gives up at once after an authentication or other non-network failure,
+        and when Stop is pressed during a wait.
+        """
+        rounds = len(self.HOST_WAIT_SECONDS)
+        for round_number, delay in enumerate(self.HOST_WAIT_SECONDS, start=1):
+            if self._cancelled.is_set() or not self._host_checks_retryable:
+                return None
+            minutes = max(1, round(delay / 60))
+            self._emit(
+                f"QRIScloud did not answer in time. Waiting {minutes} minute(s), then checking again "
+                f"({round_number} of {rounds}). Press Stop to cancel.\n"
+            )
+            if self._cancelled.wait(delay):
+                return None
+            profile = self._available_profile(phase=phase)
+            if profile is not None:
+                return profile
+        return None
+
+    def _run_transfer_with_retries(self, command_builder, log_file: Path, message: str) -> int:
+        last_code: int | None = None
+        previous_host: str | None = None
+        attempt_count = len(self.RETRY_DELAYS_SECONDS) + 1
+        for attempt_index in range(attempt_count):
+            if self._cancelled.is_set():
+                return 130
+            phase = (
+                f"before {message.lower()}"
+                if attempt_index == 0
+                else f"before retry {attempt_index + 1} of {attempt_count} for {message.lower()}"
+            )
+            attempt_profile = self._available_profile(phase=phase, avoid_host=previous_host)
+            if attempt_profile is None and last_code is None:
+                attempt_profile = self._wait_for_host(phase)
+            if attempt_profile is None:
+                if self._cancelled.is_set():
+                    return 130
+                if last_code is None or not self._host_checks_retryable:
+                    return last_code if last_code is not None else 124
+            else:
+                if attempt_index:
+                    self._emit(
+                        f"Retrying with {attempt_profile.host} "
+                        f"(attempt {attempt_index + 1} of {attempt_count}).\n"
+                    )
+                last_code = self._run_command(
+                    command_builder(attempt_profile, attempt_index > 0),
+                    log_file,
+                    message,
+                )
+                previous_host = attempt_profile.host
+                self._last_attempt_profile = attempt_profile
+            if last_code == 0 or last_code == 130 or self._cancelled.is_set():
+                return 130 if self._cancelled.is_set() else last_code
+            if last_code not in self.RETRYABLE_RSYNC_EXIT_CODES:
+                return last_code
+            if attempt_index == attempt_count - 1:
+                self._emit(
+                    f"{message} failed with recoverable rsync exit code {last_code}, "
+                    "but all automatic retry attempts have been used.\n"
+                )
+                return last_code
+            delay = self.RETRY_DELAYS_SECONDS[attempt_index]
+            self._emit(
+                f"Connection interrupted with rsync exit code {last_code}. "
+                f"The partial transfer was kept; retrying in {delay} seconds.\n"
+            )
+            if self._cancelled.wait(delay):
+                return 130
+        return last_code if last_code is not None else 1
+
+    def _run_command(self, command: list[str], log_file: Path, message: str) -> int:
+        if self._cancelled.is_set():
+            return 130
+        self._emit(message + "...\n")
+        collector = self._collector
+
+        def on_output(text: str) -> None:
+            if collector is not None:
+                collector.feed(text)
+            self.output.emit(text)
+
+        return self.runner.run(
+            command,
+            log_file,
+            on_output,
+            passphrase=self.passphrase,
+            ssh_path=self.ssh_path,
+            cancel_event=self._cancelled,
+        )
+
+    def _emit(self, message: str) -> None:
+        if self._log_file is not None:
+            try:
+                self._log_file.parent.mkdir(parents=True, exist_ok=True)
+                with self._log_file.open("a", encoding="utf-8", errors="replace") as log:
+                    log.write(message)
+            except OSError:
+                pass
+        self.output.emit(message)
+
+
 class CommandWorker(QObject):
     output = Signal(str)
     finished = Signal(int)
@@ -169,7 +342,7 @@ class CommandWorker(QObject):
         self.runner.cancel()
 
 
-class FallbackCommandWorker(CommandWorker):
+class FallbackCommandWorker(CommandWorker, TransferRetryMixin):
     def __init__(
         self,
         profile: Profile,
@@ -179,10 +352,19 @@ class FallbackCommandWorker(CommandWorker):
         ssh_path: str | None = None,
         receipt_plan: ReceiptPlan | None = None,
         receipt_base: tuple[Path, str] | None = None,
+        resumable: bool = False,
     ) -> None:
         super().__init__([], log_prefix, passphrase=passphrase, ssh_path=ssh_path)
         self.profile = profile
         self.command_factory = command_factory
+        # Resumable transfers (real uploads and downloads) wait for a host and
+        # retry dropped connections like packaged uploads; command_factory then
+        # takes (profile, is_retry). Other commands run once.
+        self.resumable = resumable
+        self._log_file: Path | None = None
+        self._collector = None
+        self._host_checks_retryable = False
+        self._last_attempt_profile: Profile | None = None
         # receipt_base: (local folder, remote folder) that rsync's reported
         # names are relative to. Without a plan, no receipt is written.
         self.receipt_plan = receipt_plan
@@ -195,6 +377,9 @@ class FallbackCommandWorker(CommandWorker):
     @Slot()
     def run(self) -> None:
         log_file = new_log_file(self.log_prefix)
+        if self.resumable:
+            self._run_resumable(log_file)
+            return
         for host in fallback_hosts(self.profile):
             if self._cancelled.is_set():
                 self.output.emit("Transfer was cancelled before rsync started.\n")
@@ -276,6 +461,32 @@ class FallbackCommandWorker(CommandWorker):
             return
         self.output.emit("No QRIScloud SSH host was available for transfer.\n")
         self.finished.emit(124)
+
+    def _run_resumable(self, log_file: Path) -> None:
+        self._log_file = log_file
+        if self.receipt_plan is not None and self.receipt_base is not None:
+            # One collector for every attempt, so files sent before a dropped
+            # connection are still in the receipt.
+            self._collector = self.receipt_plan.add_phase(*self.receipt_base)
+        try:
+            code = self._run_transfer_with_retries(self.command_factory, log_file, "Transferring files")
+        except Exception as exc:
+            self._emit(f"Could not build command: {exc}\n")
+            code = 1
+        self._collector = None
+        if self.receipt_plan is not None and self._last_attempt_profile is not None:
+            record_transfer_receipt(
+                self.receipt_plan,
+                self._last_attempt_profile,
+                completed=code == 0,
+                emit=self._emit,
+                run_command=lambda command: self._run_command(command, log_file, "Uploading transfer receipt"),
+                ssh_path=self.ssh_path,
+                batch_mode=not bool(self.passphrase),
+                cancel_event=self._cancelled,
+            )
+        self._emit(f"\nLog saved to: {log_file}\n")
+        self.finished.emit(code)
 
     @Slot()
     def cancel(self) -> None:
@@ -391,20 +602,10 @@ def _app_step_progress(text: str) -> tuple[int, str] | None:
     return found
 
 
-class PackagedUploadWorker(QObject):
+class PackagedUploadWorker(QObject, TransferRetryMixin):
     output = Signal(str)
     finished = Signal(int)
 
-    # Do not include SSH's generic 255: it can mean an authentication failure,
-    # and repeatedly retrying a rejected key can trigger QRIScloud throttling.
-    RETRYABLE_RSYNC_EXIT_CODES = frozenset({10, 12, 30, 35})
-    RETRY_DELAYS_SECONDS = (10, 30, 60)
-    # Waits before checking QRIScloud again when no host answers before a
-    # transfer starts (a batch or the loose pass). Seen on 8 Dec 2026: both
-    # hosts timed out once between batches and the rest of the upload was
-    # abandoned. Only connection timeouts and refusals wait, never
-    # authentication failures.
-    HOST_WAIT_SECONDS = (60, 180, 300)
     # rsync 23 (some files unreadable) and 24 (files vanished, normal on a
     # share in use) still let the archives go up; the final code reports it.
     CONTINUE_AFTER_LOOSE_CODES = frozenset({0, 23, 24})
@@ -683,126 +884,6 @@ class PackagedUploadWorker(QObject):
         self._emit("All archives were uploaded and the temporary files removed.\n")
         return 0
 
-    def _available_profile(
-        self,
-        phase: str = "before packaged upload",
-        avoid_host: str | None = None,
-    ) -> Profile | None:
-        self._host_checks_retryable = True
-        hosts = fallback_hosts(self.profile)
-        if avoid_host and len(hosts) > 1:
-            hosts = [host for host in hosts if host != avoid_host] + [host for host in hosts if host == avoid_host]
-        for host in hosts:
-            if self._cancelled.is_set():
-                self._emit(f"Upload cancelled {phase}.\n")
-                return None
-            attempt = profile_with_host(self.profile, host)
-            self._emit(f"Checking {host} {phase}...\n")
-            result = run_ssh_test(
-                attempt,
-                ssh_path=self.ssh_path,
-                passphrase=self.passphrase,
-                timeout=30,
-                cancel_event=self._cancelled,
-            )
-            if self._cancelled.is_set():
-                self._emit(f"Upload cancelled {phase}.\n")
-                return None
-            if result.returncode == 0:
-                self._emit(f"Using {host} {phase}.\n")
-                return attempt
-            self._emit(f"{host} unavailable: exit code {result.returncode}\n")
-            if result.output:
-                self._emit(result.output + ("" if result.output.endswith("\n") else "\n"))
-            # SSH uses 255 for both network and authentication failures. Only
-            # retry known connection failures; leave ambiguous failures alone.
-            transient = result.returncode == 124 or (
-                result.returncode == 255
-                and any(text in result.output.lower() for text in (
-                    "connection timed out", "connection refused", "connection reset",
-                    "network is unreachable", "no route to host",
-                    "temporary failure in name resolution",
-                ))
-            )
-            if not transient:
-                self._host_checks_retryable = False
-        self._emit(f"No QRIScloud SSH host was available {phase}.\n")
-        return None
-
-    def _wait_for_host(self, phase: str) -> Profile | None:
-        """Check QRIScloud again after waiting, when no host answered in time.
-
-        Gives up at once after an authentication or other non-network failure,
-        and when Stop is pressed during a wait.
-        """
-        rounds = len(self.HOST_WAIT_SECONDS)
-        for round_number, delay in enumerate(self.HOST_WAIT_SECONDS, start=1):
-            if self._cancelled.is_set() or not self._host_checks_retryable:
-                return None
-            minutes = max(1, round(delay / 60))
-            self._emit(
-                f"QRIScloud did not answer in time. Waiting {minutes} minute(s), then checking again "
-                f"({round_number} of {rounds}). Press Stop to cancel.\n"
-            )
-            if self._cancelled.wait(delay):
-                return None
-            profile = self._available_profile(phase=phase)
-            if profile is not None:
-                return profile
-        return None
-
-    def _run_transfer_with_retries(self, command_builder, log_file: Path, message: str) -> int:
-        last_code: int | None = None
-        previous_host: str | None = None
-        attempt_count = len(self.RETRY_DELAYS_SECONDS) + 1
-        for attempt_index in range(attempt_count):
-            if self._cancelled.is_set():
-                return 130
-            phase = (
-                f"before {message.lower()}"
-                if attempt_index == 0
-                else f"before retry {attempt_index + 1} of {attempt_count} for {message.lower()}"
-            )
-            attempt_profile = self._available_profile(phase=phase, avoid_host=previous_host)
-            if attempt_profile is None and last_code is None:
-                attempt_profile = self._wait_for_host(phase)
-            if attempt_profile is None:
-                if self._cancelled.is_set():
-                    return 130
-                if last_code is None or not self._host_checks_retryable:
-                    return last_code if last_code is not None else 124
-            else:
-                if attempt_index:
-                    self._emit(
-                        f"Retrying with {attempt_profile.host} "
-                        f"(attempt {attempt_index + 1} of {attempt_count}).\n"
-                    )
-                last_code = self._run_command(
-                    command_builder(attempt_profile, attempt_index > 0),
-                    log_file,
-                    message,
-                )
-                previous_host = attempt_profile.host
-                self._last_attempt_profile = attempt_profile
-            if last_code == 0 or last_code == 130 or self._cancelled.is_set():
-                return 130 if self._cancelled.is_set() else last_code
-            if last_code not in self.RETRYABLE_RSYNC_EXIT_CODES:
-                return last_code
-            if attempt_index == attempt_count - 1:
-                self._emit(
-                    f"{message} failed with recoverable rsync exit code {last_code}, "
-                    "but all automatic retry attempts have been used.\n"
-                )
-                return last_code
-            delay = self.RETRY_DELAYS_SECONDS[attempt_index]
-            self._emit(
-                f"Connection interrupted with rsync exit code {last_code}. "
-                f"The partial transfer was kept; retrying in {delay} seconds.\n"
-            )
-            if self._cancelled.wait(delay):
-                return 130
-        return last_code if last_code is not None else 1
-
     def _emit_planned_payload(self, package: UploadPackage) -> None:
         """Describe dry-run TAR/inventory output without creating archive data."""
         for group in package.planned_groups or tuple(self.plan.groups):
@@ -812,26 +893,6 @@ class PackagedUploadWorker(QObject):
                 f"from {group.member_count:,} files ({group.member_bytes:,} member bytes), "
                 f"with {relative}{group.inventory_name}.\n"
             )
-
-    def _run_command(self, command: list[str], log_file: Path, message: str) -> int:
-        if self._cancelled.is_set():
-            return 130
-        self._emit(message + "...\n")
-        collector = self._collector
-
-        def on_output(text: str) -> None:
-            if collector is not None:
-                collector.feed(text)
-            self.output.emit(text)
-
-        return self.runner.run(
-            command,
-            log_file,
-            on_output,
-            passphrase=self.passphrase,
-            ssh_path=self.ssh_path,
-            cancel_event=self._cancelled,
-        )
 
     def _write_receipt(self, completed: bool, log_file: Path) -> None:
         if self._receipt_plan is None or self._last_attempt_profile is None:
@@ -847,16 +908,6 @@ class PackagedUploadWorker(QObject):
             batch_mode=not bool(self.passphrase),
             cancel_event=self._cancelled,
         )
-
-    def _emit(self, message: str) -> None:
-        if self._log_file is not None:
-            try:
-                self._log_file.parent.mkdir(parents=True, exist_ok=True)
-                with self._log_file.open("a", encoding="utf-8", errors="replace") as log:
-                    log.write(message)
-            except OSError:
-                pass
-        self.output.emit(message)
 
     @Slot()
     def cancel(self) -> None:
@@ -1754,6 +1805,11 @@ class MainWindow(QMainWindow):
         # The listing started by open_remote_folder_on_start reports failure
         # quietly: nobody clicked anything, so no dialog.
         self._quiet_remote_request_id: int | None = None
+        # When the current chain of operations started (Synchronise runs an
+        # upload, then a download), for the finish notification.
+        self._operation_started: float | None = None
+        self._tray_icon: QSystemTrayIcon | None = None
+        self._tray_hide_timer: QTimer | None = None
         self.current_thread: QThread | None = None
         self.current_worker: (
             CommandWorker
@@ -3555,7 +3611,7 @@ class MainWindow(QMainWindow):
                 self._append_log("\nDownloads were not started because the upload did not finish.\n")
                 return
 
-            def command_factory(attempt_profile: Profile) -> list[str]:
+            def command_factory(attempt_profile: Profile, is_retry: bool = False) -> list[str]:
                 return build_rsync_command(
                     attempt_profile,
                     local_folder,
@@ -3566,6 +3622,7 @@ class MainWindow(QMainWindow):
                     files_from=str(download_list),
                     direction="download",
                     itemize=True,
+                    resume_partial=is_retry,
                 )
 
             self._start_worker(
@@ -3577,6 +3634,7 @@ class MainWindow(QMainWindow):
                     ssh_path=self.detected_ssh,
                     receipt_plan=ReceiptPlan("download", Path(local_folder), remote_path),
                     receipt_base=(Path(local_folder), remote_path),
+                    resumable=True,
                 ),
                 "Synchronise: download",
                 refresh_local=True,
@@ -4034,7 +4092,7 @@ class MainWindow(QMainWindow):
                 remote_cache_invalidations=[] if dry_run else [(profile, remote_transfer_path, True)],
             )
             return
-        def command_factory(attempt_profile: Profile) -> list[str]:
+        def command_factory(attempt_profile: Profile, is_retry: bool = False) -> list[str]:
             return build_rsync_command(
                 attempt_profile,
                 local_transfer_path,
@@ -4047,6 +4105,7 @@ class MainWindow(QMainWindow):
                 remote_is_file=selected_remote_file is not None,
                 include_source_directory=include_source_directory,
                 itemize=not dry_run,
+                resume_partial=is_retry,
             )
 
         receipt_plan = None
@@ -4094,6 +4153,7 @@ class MainWindow(QMainWindow):
                 ssh_path=self.detected_ssh,
                 receipt_plan=receipt_plan,
                 receipt_base=receipt_base,
+                resumable=not dry_run,
             ),
             label,
             refresh_remote=direction == "upload" and not dry_run,
@@ -4259,6 +4319,9 @@ class MainWindow(QMainWindow):
             self.stop_button.setEnabled(False)
             self.transfer_status_label.setText("Moving local items (this filesystem operation cannot be interrupted safely)...")
         self._append_log(f"{label} started.\n")
+        if self._operation_started is None:
+            self._operation_started = time.monotonic()
+            set_keep_awake(True)
         thread.start()
 
     @Slot(int)
@@ -4316,11 +4379,55 @@ class MainWindow(QMainWindow):
         if exit_code == 0:
             for profile, path, subdirectories in remote_cache_invalidations:
                 self.remote_directory_cache.invalidate(profile, path, subdirectories=subdirectories)
-        self._run_post_worker_refresh(refresh_local, refresh_remote)
-        if cleanup and not self._close_after_stop:
-            cleanup(worker, exit_code)
-        if after_finish and not self._close_after_stop:
-            after_finish(worker, exit_code)
+        try:
+            self._run_post_worker_refresh(refresh_local, refresh_remote)
+            if cleanup and not self._close_after_stop:
+                cleanup(worker, exit_code)
+            if after_finish and not self._close_after_stop:
+                after_finish(worker, exit_code)
+        finally:
+            # In finally, so an error in a follow-up step never leaves the PC kept awake.
+            if self.current_thread is None:
+                # Nothing followed on (Synchronise starts its download from after_finish).
+                self._operation_chain_finished(label, exit_code)
+
+    # Long operations: tell the user when they end, as they may be away.
+    NOTIFY_AFTER_SECONDS = 60
+
+    def _operation_chain_finished(self, label: str, exit_code: int) -> None:
+        set_keep_awake(False)
+        self.setWindowTitle("QRIS Rsync Manager")
+        started, self._operation_started = self._operation_started, None
+        if started is None or time.monotonic() - started < self.NOTIFY_AFTER_SECONDS or self._close_after_stop:
+            return
+        if exit_code == 0:
+            message = f"{label} finished."
+        elif exit_code == 130:
+            message = f"{label} was stopped."
+        else:
+            message = f"{label} did not finish (exit code {exit_code}). Open the app to see the log."
+        QApplication.alert(self)  # Flashes the taskbar button until the window is used.
+        if not QSystemTrayIcon.isSystemTrayAvailable():
+            return
+        if self._tray_icon is None:
+            self._tray_icon = QSystemTrayIcon(self.style().standardIcon(QStyle.SP_DriveNetIcon), self)
+            self._tray_icon.setToolTip("QRIS Rsync Manager")
+            self._tray_icon.messageClicked.connect(self._show_from_notification)
+        self._tray_icon.show()
+        icon = QSystemTrayIcon.Information if exit_code == 0 else QSystemTrayIcon.Warning
+        self._tray_icon.showMessage("QRIS Rsync Manager", message, icon, 15000)
+        # Only shown for the notification, not left in the tray. One timer,
+        # restarted, so a second notice is not hidden early by the first.
+        if self._tray_hide_timer is None:
+            self._tray_hide_timer = QTimer(self)
+            self._tray_hide_timer.setSingleShot(True)
+            self._tray_hide_timer.timeout.connect(self._tray_icon.hide)
+        self._tray_hide_timer.start(20000)
+
+    def _show_from_notification(self) -> None:
+        self.showNormal()
+        self.raise_()
+        self.activateWindow()
 
     def _run_post_worker_refresh(self, refresh_local: bool, refresh_remote: bool) -> None:
         self.current_refresh_local = False
@@ -4560,6 +4667,7 @@ class MainWindow(QMainWindow):
             percent, status = step
             self.transfer_progress.setValue(percent)
             self.transfer_status_label.setText(status)
+            self._show_progress_in_title(percent)
             return
         self._progress_buffer = (self._progress_buffer + text)[-1000:]
         progress = parse_rsync_progress(self._progress_buffer)
@@ -4569,6 +4677,12 @@ class MainWindow(QMainWindow):
         self.transfer_status_label.setText(
             f"{progress.percent}% | {progress.transferred} | {progress.speed} | ETA {progress.eta}"
         )
+        self._show_progress_in_title(progress.percent)
+
+    def _show_progress_in_title(self, percent: int) -> None:
+        # The title shows on the taskbar button, so progress is visible with the window minimised.
+        if self.current_label:
+            self.setWindowTitle(f"{percent}% {self.current_label} - QRIS Rsync Manager")
 
     def _update_status(self) -> None:
         profile = self.current_profile()

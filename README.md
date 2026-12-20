@@ -49,7 +49,9 @@ On first launch, Windows may show a security warning because this is not yet a c
 - Automatic, uncompressed TAR packaging for folders with many files of one type, with inventory files
 - QRIScloud Medici tape-recall requests for visible remote files
 - Live rsync log panel
-- Progress bar with speed and ETA where rsync reports it
+- Progress bar with speed and ETA where rsync reports it, also shown in the window title (visible on the taskbar)
+- Uploads and downloads survive a dropped connection: the app waits for QRIScloud, retries up to three times and resumes from the partial file (never after a login failure)
+- Windows is kept awake while an operation runs (the screen can still lock), and a notification plus a flashing taskbar button tell you when an operation of a minute or more ends
 - Responsive background scanning plus Stop/cancel for transfers, listings, archive preparation, recall, and sync selection
 - Safe shutdown that cancels active operations and cleans up child processes
 - Unicode and long Windows/UNC path support for packaged uploads
@@ -546,6 +548,24 @@ Notes:
 - Very large QRIScloud folders can take a while to list. Use **Stop** to cancel.
 - **Compare upload** and **Compare download** still run an rsync dry run and
   show its output in the log.
+
+## Long transfers
+
+Uploads, downloads and Synchronise downloads keep going without you:
+
+- If no QRIScloud host answers before the transfer starts, the app waits 1,
+  3 and 5 minutes and checks again.
+- If the connection drops (rsync exit codes 10, 12, 30, 35), it waits 10, 30
+  and 60 seconds and retries, on the other host when it can, continuing from
+  the partial file. A login that QRIScloud refuses is never retried.
+- While anything runs, Windows is asked not to sleep. This needs no admin
+  rights. It cannot stop an IT idle logoff or a restart, and signing out of
+  the computer stops the app. Closing a Remote Desktop window without signing
+  out does not.
+- When an operation that took a minute or more ends, a Windows notification
+  appears and the taskbar button flashes.
+
+Collection ↔ Collection copies, tape recall and file actions are not retried.
 
 ## Logs
 
