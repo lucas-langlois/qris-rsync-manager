@@ -102,7 +102,7 @@ class ArchiveInfoWorker(QObject):
             profile = profile_with_host(self.profile, host)
             self.output.emit(f"Checking the archive on {host}...\n")
             code, text = self._ssh(build_archive_info_command(profile, self.tar_path, self.ssh_path, not self.passphrase))
-            if code != 0 and _auth_failed(text):
+            if code == SSH_CONNECT_FAILURE and _auth_failed(text):
                 self.problem = f"QRIScloud refused your SSH key.\n{text.strip()}"
                 return code
             if code == SSH_CONNECT_FAILURE:

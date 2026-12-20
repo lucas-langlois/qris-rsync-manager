@@ -603,3 +603,4 @@ def test_a_folder_holding_files_got_from_an_archive_is_never_archived_again(monk
     assert b"one.jpg" not in b"".join(sent) and b"two.jpg" not in b"".join(sent)
     log = "".join(lines)
     assert "holds files got from an archive on QRIScloud" in log and "Use Synchronise" in log
+    assert "Creating archive" not in log and len(sent) == 1  # Only the loose pass ran.
