@@ -562,6 +562,10 @@ Automatic archives are handled the same way as **Upload folder**:
   QRIScloud may hold files not here**: files were almost certainly deleted
   here. That size check only sees a net loss; a folder refilled with as many
   new files looks like an ordinary change.
+- An archive upload that was cut off (a `.tar` without its inventory, or
+  missing parts, while every part that has an inventory still matches) says
+  **Archive upload not finished**. It stays ticked and needs no typed word:
+  **Send** finishes it.
 - Archives that exist only on QRIScloud start unticked, are left out of
   **Tick all**, and are counted at the top ("2 archive(s) kept only on
   QRIScloud"). Downloading one copies the `.tar`; the app does not unpack it.

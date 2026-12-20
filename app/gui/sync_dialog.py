@@ -79,6 +79,10 @@ STATUS_HELP = {
         "files now here and replaces the one on QRIScloud: any archived file no longer here is lost from QRIScloud."
     ),
     SyncStatus.REMOTE_ARCHIVE: "Archive on QRIScloud only. Downloading copies the .tar; it is not unpacked.",
+    SyncStatus.ARCHIVE_UNFINISHED: (
+        "An earlier upload of this archive was cut off: some parts or their inventories never arrived. "
+        "Sending finishes it."
+    ),
     SyncStatus.ARCHIVE_SHRUNK: (
         "The archive on QRIScloud lists more than this folder now holds: some archived files are probably no "
         "longer here. Sending would replace it with a smaller archive and lose those files from QRIScloud. "

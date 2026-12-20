@@ -314,6 +314,8 @@ class SyncStatus(str, Enum):
     # The archive on QRIScloud lists more than this computer has: replacing it may lose files.
     ARCHIVE_SHRUNK = "Archive on QRIScloud may hold files not here"
     REMOTE_ARCHIVE = "Archive only on QRIScloud"
+    # Some parts are missing or have no inventory yet, and none differs: an upload was cut off.
+    ARCHIVE_UNFINISHED = "Archive upload not finished"
 
 
 @dataclass
@@ -344,6 +346,7 @@ class SyncItem:
             SyncStatus.ARCHIVE_NEW,
             SyncStatus.ARCHIVE_CHANGED,
             SyncStatus.ARCHIVE_SHRUNK,
+            SyncStatus.ARCHIVE_UNFINISHED,
         ):
             return (UPLOAD,)
         if self.status in (SyncStatus.REMOTE_ONLY, SyncStatus.REMOTE_ARCHIVE):
@@ -397,7 +400,7 @@ def default_action(status: SyncStatus, mode: str) -> tuple[str, bool]:
     """
     uploads = mode in (MODE_BOTH, MODE_UPLOAD)
     downloads = mode in (MODE_BOTH, MODE_DOWNLOAD)
-    if status in (SyncStatus.LOCAL_ONLY, SyncStatus.ARCHIVE_NEW):
+    if status in (SyncStatus.LOCAL_ONLY, SyncStatus.ARCHIVE_NEW, SyncStatus.ARCHIVE_UNFINISHED):
         return UPLOAD, uploads
     if status == SyncStatus.REMOTE_ONLY:
         return DOWNLOAD, downloads
@@ -436,13 +439,14 @@ def build_sync_plan(
         archived_members.update(archive.member_paths)
         present = 0
         matching = 0
+        differs = 0
         for part in archive.parts:
             # Archives uploaded before v1.3.3 are named after the folder only;
             # an up-to-date one under that name counts, so it is not re-sent.
             names = [(part.archive_name, part.inventory_name, part.inventory_size)]
             if part.legacy_archive_name:
                 names.append((part.legacy_archive_name, part.legacy_inventory_name, part.legacy_inventory_size))
-            part_present = part_matching = False
+            part_present = part_matching = part_inventory = False
             for archive_name, inventory_name, inventory_size in names:
                 tar_path = prefix + archive_name
                 inventory_path = prefix + inventory_name
@@ -451,6 +455,7 @@ def build_sync_plan(
                 if tar is not None or inventory is not None:
                     archive_files.update((tar_path, inventory_path))
                 part_present = part_present or tar is not None
+                part_inventory = part_inventory or inventory is not None
                 if (
                     tar is not None
                     and inventory is not None
@@ -461,11 +466,16 @@ def build_sync_plan(
             archive_files.update((prefix + part.archive_name, prefix + part.inventory_name))
             present += part_present
             matching += part_matching
+            # The inventory is sent after its .tar, so a part with a .tar but no
+            # inventory is an upload that was cut off, not a different archive.
+            differs += part_inventory and not part_matching
         if matching == len(archive.parts):
             identical_archives += 1
             continue
-        if present:
+        if differs:
             status = SyncStatus.ARCHIVE_SHRUNK if _remote_archive_holds_more(archive, remote) else SyncStatus.ARCHIVE_CHANGED
+        elif present or matching:
+            status = SyncStatus.ARCHIVE_UNFINISHED
         else:
             status = SyncStatus.ARCHIVE_NEW
         items.append(SyncItem(path=archive.relative_folder, status=status, archive=archive))

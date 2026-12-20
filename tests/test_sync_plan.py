@@ -476,3 +476,34 @@ def test_replacing_an_archive_needs_the_typed_word(monkeypatch, tmp_path: Path) 
         monkeypatch.setattr(QInputDialog, "getText", lambda *_a, typed=typed, **_k: typed)
         assert dialog._ask_confirmation() is expected
     dialog.close()
+
+
+def test_an_interrupted_archive_upload_is_finished_by_send(tmp_path: Path) -> None:
+    root = _big_photo_folder(tmp_path)
+    scan = scan_local_for_sync(root)
+    listing = _uploaded_listing(scan)
+    # Cut off: the .tar arrived (kept by --partial) but its inventory did not.
+    remote = {path: record for path, record in listing.items() if not path.endswith(".inventory.txt")}
+    for mode in (MODE_BOTH, MODE_UPLOAD):
+        row = _by_path(build_sync_plan(scan.records, remote, scan.archives, mode=mode))["photos"]
+        assert row.status == SyncStatus.ARCHIVE_UNFINISHED and row.checked
+
+
+def test_missing_parts_of_a_multi_part_archive_are_sent_without_replace(tmp_path: Path) -> None:
+    from app.core.archive_upload import ArchiveFolderExpectation, ArchivePartExpectation
+
+    parts = tuple(
+        ArchivePartExpectation(f"photos_jpg.part{n:02d}.tar", f"photos_jpg.part{n:02d}.tar.inventory.txt", 900 + n, 1.7e9)
+        for n in (1, 2, 3)
+    )
+    archive = ArchiveFolderExpectation("photos", "jpg", ("photos/a.jpg",), 10, parts)
+    remote = {}
+    for part in parts[:2]:  # Parts 1 and 2 finished, part 3 never started.
+        remote["photos/" + part.archive_name] = FileRecord("photos/" + part.archive_name, 5_000, 1.7e9)
+        remote["photos/" + part.inventory_name] = FileRecord("photos/" + part.inventory_name, part.inventory_size, 1.7e9)
+    row = _by_path(build_sync_plan({}, remote, [archive]))["photos"]
+    assert row.status == SyncStatus.ARCHIVE_UNFINISHED and row.checked
+
+    remote["photos/" + parts[0].inventory_name] = FileRecord("photos/" + parts[0].inventory_name, 1, 1.7e9)
+    row = _by_path(build_sync_plan({}, remote, [archive]))["photos"]
+    assert row.status in (SyncStatus.ARCHIVE_CHANGED, SyncStatus.ARCHIVE_SHRUNK) and not row.checked
