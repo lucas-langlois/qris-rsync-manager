@@ -362,6 +362,8 @@ Once a dataset is on QRIScloud, the three **Synchronise** buttons under the pane
 
 Nothing is ever deleted on either side. Each row's **Action** says what happens to it (**↑ Upload**, **↓ Download**, **? Check** or **Skip**); click it to change the direction. The **Show** buttons list just the uploads, downloads, files to check or files on tape. The blue button at the bottom right says what it will do, for example **Download 2 and upload 2**.
 
+**Keeping raw data only on QRIScloud.** You can send a folder such as raw imagery, check that the green result line says it finished, then delete the folder on your computer to free space. Later comparisons count its archives at the top as "kept only on QRIScloud" and never download them unless you tick them. Do not put new files back into a folder with the same name: use a new folder name. Whenever a folder differs from its archive on QRIScloud, the archive row shows **? Check** and stays unticked: sending it replaces the archive with exactly the files now in the folder, so any archived file you deleted here is lost from QRIScloud. To send it anyway you must type `REPLACE`. Use **Send**, not **Upload folder**, for folders that are already archived on QRIScloud: **Upload folder** replaces archives without asking.
+
 ### Automatic packaging for folders of many files
 
 An **archive** bundles many files into one file. This app uses uncompressed `.tar` archives: they group files without trying to make the data smaller. Fewer separate files can be easier for research storage to handle.

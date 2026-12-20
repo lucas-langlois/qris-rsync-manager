@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 import shlex
 import os
 import stat as stat_module
@@ -309,8 +310,12 @@ class SyncStatus(str, Enum):
     REMOTE_NEWER = "Newer on QRIScloud"
     CONFLICT = "Different size, same time"
     ARCHIVE_NEW = "Folder to archive"
-    ARCHIVE_CHANGED = "Archive out of date"
+    ARCHIVE_CHANGED = "Archive differs: sending replaces it"
+    # The archive on QRIScloud lists more than this computer has: replacing it may lose files.
+    ARCHIVE_SHRUNK = "Archive on QRIScloud may hold files not here"
     REMOTE_ARCHIVE = "Archive only on QRIScloud"
+    # Some parts are missing or have no inventory yet, and none differs: an upload was cut off.
+    ARCHIVE_UNFINISHED = "Archive upload not finished"
 
 
 @dataclass
@@ -336,7 +341,13 @@ class SyncItem:
 
     @property
     def allowed_directions(self) -> tuple[str, ...]:
-        if self.status in (SyncStatus.LOCAL_ONLY, SyncStatus.ARCHIVE_NEW, SyncStatus.ARCHIVE_CHANGED):
+        if self.status in (
+            SyncStatus.LOCAL_ONLY,
+            SyncStatus.ARCHIVE_NEW,
+            SyncStatus.ARCHIVE_CHANGED,
+            SyncStatus.ARCHIVE_SHRUNK,
+            SyncStatus.ARCHIVE_UNFINISHED,
+        ):
             return (UPLOAD,)
         if self.status in (SyncStatus.REMOTE_ONLY, SyncStatus.REMOTE_ARCHIVE):
             return (DOWNLOAD,)
@@ -389,12 +400,16 @@ def default_action(status: SyncStatus, mode: str) -> tuple[str, bool]:
     """
     uploads = mode in (MODE_BOTH, MODE_UPLOAD)
     downloads = mode in (MODE_BOTH, MODE_DOWNLOAD)
-    if status in (SyncStatus.LOCAL_ONLY, SyncStatus.ARCHIVE_NEW, SyncStatus.ARCHIVE_CHANGED):
+    if status in (SyncStatus.LOCAL_ONLY, SyncStatus.ARCHIVE_NEW, SyncStatus.ARCHIVE_UNFINISHED):
         return UPLOAD, uploads
     if status == SyncStatus.REMOTE_ONLY:
         return DOWNLOAD, downloads
     if status == SyncStatus.REMOTE_ARCHIVE:
         return DOWNLOAD, False
+    if status in (SyncStatus.ARCHIVE_CHANGED, SyncStatus.ARCHIVE_SHRUNK):
+        # Sending rebuilds the archive from the files here and replaces the one on
+        # QRIScloud, which drops anything no longer here. Always a person's decision.
+        return UPLOAD, False
     if status == SyncStatus.LOCAL_NEWER:
         return (UPLOAD, True) if uploads else (DOWNLOAD, False)
     if status == SyncStatus.REMOTE_NEWER:
@@ -424,13 +439,14 @@ def build_sync_plan(
         archived_members.update(archive.member_paths)
         present = 0
         matching = 0
+        differs = 0
         for part in archive.parts:
             # Archives uploaded before v1.3.3 are named after the folder only;
             # an up-to-date one under that name counts, so it is not re-sent.
             names = [(part.archive_name, part.inventory_name, part.inventory_size)]
             if part.legacy_archive_name:
                 names.append((part.legacy_archive_name, part.legacy_inventory_name, part.legacy_inventory_size))
-            part_present = part_matching = False
+            part_present = part_matching = part_inventory = False
             for archive_name, inventory_name, inventory_size in names:
                 tar_path = prefix + archive_name
                 inventory_path = prefix + inventory_name
@@ -439,6 +455,7 @@ def build_sync_plan(
                 if tar is not None or inventory is not None:
                     archive_files.update((tar_path, inventory_path))
                 part_present = part_present or tar is not None
+                part_inventory = part_inventory or inventory is not None
                 if (
                     tar is not None
                     and inventory is not None
@@ -449,10 +466,18 @@ def build_sync_plan(
             archive_files.update((prefix + part.archive_name, prefix + part.inventory_name))
             present += part_present
             matching += part_matching
+            # The inventory is sent after its .tar, so a part with a .tar but no
+            # inventory is an upload that was cut off, not a different archive.
+            differs += part_inventory and not part_matching
         if matching == len(archive.parts):
             identical_archives += 1
             continue
-        status = SyncStatus.ARCHIVE_CHANGED if present else SyncStatus.ARCHIVE_NEW
+        if differs:
+            status = SyncStatus.ARCHIVE_SHRUNK if _remote_archive_holds_more(archive, remote) else SyncStatus.ARCHIVE_CHANGED
+        elif present or matching:
+            status = SyncStatus.ARCHIVE_UNFINISHED
+        else:
+            status = SyncStatus.ARCHIVE_NEW
         items.append(SyncItem(path=archive.relative_folder, status=status, archive=archive))
 
     for path in sorted(set(local) | set(remote), key=str.casefold):
@@ -480,6 +505,41 @@ def build_sync_plan(
     plan = SyncPlan(items, identical_files, identical_archives)
     plan.apply_mode(mode)
     return plan
+
+
+_PART_SUFFIX = re.compile(r"(\.part\d+)?\.tar$", re.IGNORECASE)
+
+
+def _remote_archive_holds_more(archive: ArchiveFolderExpectation, remote: dict[str, FileRecord]) -> bool:
+    """Whether the archive on QRIScloud looks bigger than the one an upload would write now.
+
+    Uses only the listing: inventories are written from the members, one line
+    each, so longer inventories on QRIScloud usually mean files were removed
+    here. It only sees a net loss of lines: a folder refilled with as many new
+    files looks the same, which is why every archive replacement needs a
+    decision anyway. No inventory at all means it cannot be checked, which
+    counts as "may".
+    """
+    prefix = f"{archive.relative_folder}/" if archive.relative_folder else ""
+    stems = set()
+    for part in archive.parts:
+        for name in (part.archive_name, part.legacy_archive_name):
+            if name:
+                stems.add(_PART_SUFFIX.sub("", name).casefold())
+    # Per name: a folder archived under both the current and the pre-1.3.3 name has two sets.
+    inventory_bytes = dict.fromkeys(stems, 0)
+    for path, record in remote.items():
+        if not path.startswith(prefix) or "/" in path[len(prefix):]:
+            continue
+        name = path[len(prefix):].casefold()
+        if not name.endswith(".tar.inventory.txt"):
+            continue
+        stem = _PART_SUFFIX.sub("", name[: -len(".inventory.txt")])
+        if stem in inventory_bytes:
+            inventory_bytes[stem] += record.size
+    if not any(inventory_bytes.values()):
+        return True
+    return max(inventory_bytes.values()) > sum(part.inventory_size for part in archive.parts)
 
 
 def _is_receipt_path(path: str) -> bool:

@@ -353,3 +353,157 @@ def test_stripes_follow_the_view_and_edited_rows_stay_visible() -> None:
     dialog.model.toggle_direction(dialog.proxy.mapToSource(dialog.proxy.index(0, 0)).row())
     assert dialog.proxy.rowCount() == shown  # Not refiltered while editing.
     dialog.close()
+
+
+def _uploaded_listing(scan) -> dict[str, FileRecord]:
+    """Build the real archives for *scan* and list them as QRIScloud would."""
+    package = build_upload_package(scan.plan)
+    try:
+        listing = {}
+        for path in package.payload_dir.rglob("*"):
+            if path.is_file():
+                relative = path.relative_to(package.payload_dir).as_posix()
+                listing[relative] = FileRecord(relative, path.stat().st_size, path.stat().st_mtime)
+        return listing
+    finally:
+        package.cleanup()
+
+
+def _big_photo_folder(tmp_path: Path, count: int = 80) -> Path:
+    root = tmp_path / "survey"
+    photos = root / "photos"
+    photos.mkdir(parents=True)
+    for index in range(count):
+        path = photos / f"IMG_{index:04d}.jpg"
+        path.write_bytes(bytes([index % 251]) * 20_000)
+        os.utime(path, (1_700_000_000 + index, 1_700_000_000 + index))
+    return root
+
+
+def test_an_archive_holding_files_deleted_here_is_never_replaced_by_default(tmp_path: Path) -> None:
+    root = _big_photo_folder(tmp_path)
+    remote = _uploaded_listing(scan_local_for_sync(root))
+    for index in range(20):  # Free space: delete some images after the upload.
+        (root / "photos" / f"IMG_{index:04d}.jpg").unlink()
+
+    scan = scan_local_for_sync(root)
+    for mode in (MODE_BOTH, MODE_UPLOAD):
+        row = _by_path(build_sync_plan(scan.records, remote, scan.archives, mode=mode))["photos"]
+        assert row.status == SyncStatus.ARCHIVE_SHRUNK
+        assert not row.checked and row.allowed_directions == (UPLOAD,)
+
+
+def test_new_files_after_deleting_an_archived_folder_do_not_replace_its_archive(tmp_path: Path) -> None:
+    root = _big_photo_folder(tmp_path)
+    remote = _uploaded_listing(scan_local_for_sync(root))
+    for path in (root / "photos").iterdir():
+        path.unlink()
+    for index in range(60):  # New images in a folder of the same name.
+        path = root / "photos" / f"NEW_{index:04d}.jpg"
+        path.write_bytes(b"n" * 5_000)
+
+    scan = scan_local_for_sync(root)
+    row = _by_path(build_sync_plan(scan.records, remote, scan.archives))["photos"]
+
+    assert row.status == SyncStatus.ARCHIVE_SHRUNK and not row.checked
+
+
+def test_every_archive_replacement_is_a_decision(tmp_path: Path) -> None:
+    root = _big_photo_folder(tmp_path)
+    remote = _uploaded_listing(scan_local_for_sync(root))
+    (root / "photos" / "IMG_9999.jpg").write_bytes(b"z" * 20_000)  # Added: rebuilding is safe.
+
+    scan = scan_local_for_sync(root)
+    row = _by_path(build_sync_plan(scan.records, remote, scan.archives))["photos"]
+    assert row.status == SyncStatus.ARCHIVE_CHANGED and not row.checked
+
+    for path in (root / "photos").iterdir():  # Emptied and refilled with more files than before.
+        path.unlink()
+    for index in range(100):
+        (root / "photos" / f"NEW_{index:04d}.jpg").write_bytes(b"n" * 30_000)
+    scan = scan_local_for_sync(root)
+    row = _by_path(build_sync_plan(scan.records, remote, scan.archives))["photos"]
+    assert row.status in (SyncStatus.ARCHIVE_CHANGED, SyncStatus.ARCHIVE_SHRUNK) and not row.checked
+
+
+def test_a_full_local_copy_still_compares_as_up_to_date(tmp_path: Path) -> None:
+    root = _big_photo_folder(tmp_path)
+    scan = scan_local_for_sync(root)
+    plan = build_sync_plan(scan.records, _uploaded_listing(scan), scan.archives)
+    assert plan.items == [] and plan.identical_archives == 1
+
+
+def test_the_window_guards_an_archive_that_would_lose_files(tmp_path: Path) -> None:
+    from app.gui.sync_dialog import COL_ACTION, SHOW_CHECK
+
+    root = _big_photo_folder(tmp_path)
+    remote = _uploaded_listing(scan_local_for_sync(root))
+    remote["old/run1_tif.tar"] = FileRecord("old/run1_tif.tar", 5_000_000_000, 1.6e9)
+    remote["old/run1_tif.tar.inventory.txt"] = FileRecord("old/run1_tif.tar.inventory.txt", 9_000, 1.6e9)
+    for index in range(20):
+        (root / "photos" / f"IMG_{index:04d}.jpg").unlink()
+    scan = scan_local_for_sync(root)
+    dialog = _dialog(build_sync_plan(scan.records, remote, scan.archives))
+    rows = _by_path(dialog.plan)
+    row = list(dialog.plan.items).index(rows["photos"])
+
+    assert dialog.model.data(dialog.model.index(row, COL_ACTION)) == "? Check"
+    assert "1 archive(s) kept only on QRIScloud" in dialog._counts_text()
+    dialog.proxy.set_show(SHOW_CHECK)
+    assert dialog.proxy.rowCount() == 1
+    dialog.proxy.set_show("all")
+
+    dialog._bulk(checked=True, all_rows=True)  # Tick all leaves both archives alone.
+    assert not rows["photos"].checked and not rows["old/run1_tif.tar"].checked
+
+    dialog.model.update_rows([row], checked=True)  # Ticked on purpose: warned, and No is the default.
+    assert "LOST from QRIScloud" in dialog.confirmation_text()
+    assert "Nothing is deleted" not in dialog.confirmation_text()
+    assert "will be replaced" in dialog.warning_label.text()
+    dialog.close()
+
+
+def test_replacing_an_archive_needs_the_typed_word(monkeypatch, tmp_path: Path) -> None:
+    from PySide6.QtWidgets import QInputDialog
+
+    root = _big_photo_folder(tmp_path)
+    remote = _uploaded_listing(scan_local_for_sync(root))
+    (root / "photos" / "IMG_0000.jpg").unlink()
+    scan = scan_local_for_sync(root)
+    dialog = _dialog(build_sync_plan(scan.records, remote, scan.archives))
+    dialog.model.update_rows([0], checked=True)
+    for typed, expected in ((("yes", True), False), (("replace", True), False), (("REPLACE", False), False), (("REPLACE", True), True)):
+        monkeypatch.setattr(QInputDialog, "getText", lambda *_a, typed=typed, **_k: typed)
+        assert dialog._ask_confirmation() is expected
+    dialog.close()
+
+
+def test_an_interrupted_archive_upload_is_finished_by_send(tmp_path: Path) -> None:
+    root = _big_photo_folder(tmp_path)
+    scan = scan_local_for_sync(root)
+    listing = _uploaded_listing(scan)
+    # Cut off: the .tar arrived (kept by --partial) but its inventory did not.
+    remote = {path: record for path, record in listing.items() if not path.endswith(".inventory.txt")}
+    for mode in (MODE_BOTH, MODE_UPLOAD):
+        row = _by_path(build_sync_plan(scan.records, remote, scan.archives, mode=mode))["photos"]
+        assert row.status == SyncStatus.ARCHIVE_UNFINISHED and row.checked
+
+
+def test_missing_parts_of_a_multi_part_archive_are_sent_without_replace(tmp_path: Path) -> None:
+    from app.core.archive_upload import ArchiveFolderExpectation, ArchivePartExpectation
+
+    parts = tuple(
+        ArchivePartExpectation(f"photos_jpg.part{n:02d}.tar", f"photos_jpg.part{n:02d}.tar.inventory.txt", 900 + n, 1.7e9)
+        for n in (1, 2, 3)
+    )
+    archive = ArchiveFolderExpectation("photos", "jpg", ("photos/a.jpg",), 10, parts)
+    remote = {}
+    for part in parts[:2]:  # Parts 1 and 2 finished, part 3 never started.
+        remote["photos/" + part.archive_name] = FileRecord("photos/" + part.archive_name, 5_000, 1.7e9)
+        remote["photos/" + part.inventory_name] = FileRecord("photos/" + part.inventory_name, part.inventory_size, 1.7e9)
+    row = _by_path(build_sync_plan({}, remote, [archive]))["photos"]
+    assert row.status == SyncStatus.ARCHIVE_UNFINISHED and row.checked
+
+    remote["photos/" + parts[0].inventory_name] = FileRecord("photos/" + parts[0].inventory_name, 1, 1.7e9)
+    row = _by_path(build_sync_plan({}, remote, [archive]))["photos"]
+    assert row.status in (SyncStatus.ARCHIVE_CHANGED, SyncStatus.ARCHIVE_SHRUNK) and not row.checked
