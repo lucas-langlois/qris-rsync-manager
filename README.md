@@ -565,7 +565,8 @@ Automatic archives are handled the same way as **Upload folder**:
 - An archive upload that was cut off (a `.tar` without its inventory, or
   missing parts, while every part that has an inventory still matches) says
   **Archive upload not finished**. It stays ticked and needs no typed word:
-  **Send** finishes it.
+  **Send** finishes it. A `.tar` of the same name with no inventory for another
+  reason (made by hand, or its inventory deleted) is treated the same way.
 - Archives that exist only on QRIScloud start unticked, are left out of
   **Tick all**, and are counted at the top ("2 archive(s) kept only on
   QRIScloud"). Downloading one copies the `.tar`; the app does not unpack it.
