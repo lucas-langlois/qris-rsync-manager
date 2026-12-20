@@ -136,8 +136,8 @@ def build_list_remote_entries_command(
 
 def parse_remote_entries(output: str) -> list[RemoteEntry]:
     entries: list[RemoteEntry] = []
-    for raw_line in output.splitlines():
-        line = raw_line.strip()
+    # Split on "\n" only and keep names whole: a name may end in "\r" or a space.
+    for line in output.split("\n"):
         if not line or line.startswith("** WARNING:"):
             continue
         parts = line.split("\t", 4)
