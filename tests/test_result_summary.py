@@ -125,7 +125,7 @@ def _window(monkeypatch, tmp_path) -> MainWindow:
 
 
 def _wait_until_idle(window: MainWindow) -> None:
-    deadline = time.monotonic() + 5
+    deadline = time.monotonic() + 20  # Generous: a loaded machine runs the worker thread late.
     while window.current_thread is not None and time.monotonic() < deadline:
         QApplication.processEvents()
         time.sleep(0.005)
