@@ -199,6 +199,7 @@ def analyze_upload_tree(
     min_same_type: int = ARCHIVE_MIN_SAME_TYPE,
     max_part_bytes: int = ARCHIVE_PART_BYTES,
     file_callback: Callable[[FileSnapshot], None] | None = None,
+    receipt_folder_callback: Callable[[Path], None] | None = None,
 ) -> UploadArchivePlan:
     """Scan *root* and identify directories that need a TAR archive.
 
@@ -212,7 +213,8 @@ def analyze_upload_tree(
 
     Transfer-receipt folders are app records, never data, and are skipped.
     *file_callback* receives every regular file found, so a caller can build
-    a file list from the same scan.
+    a file list from the same scan. *receipt_folder_callback* receives each
+    folder that holds a receipt folder (Synchronise reads its records).
     """
     if max_part_bytes <= 0:
         raise ValueError("max_part_bytes must be positive.")
@@ -247,7 +249,10 @@ def analyze_upload_tree(
                         # Links and junctions are left to rsync, as in scan_folder.
                         pass
                     elif stat_module.S_ISDIR(info.st_mode):
-                        if entry.name != RECEIPT_DIR_NAME and not is_excluded_folder_name(entry.name):
+                        if entry.name == RECEIPT_DIR_NAME:
+                            if receipt_folder_callback is not None:
+                                receipt_folder_callback(folder)
+                        elif not is_excluded_folder_name(entry.name):
                             pending.append(Path(entry.path))
                     elif stat_module.S_ISREG(info.st_mode):
                         snapshot = FileSnapshot(Path(entry.path), info.st_size, info.st_mtime_ns)
@@ -313,6 +318,7 @@ def prepare_upload_package(
     work_parent: Path | None = None,
     skip_changed: list[Path] | None = None,
     write_loose_list: bool = False,
+    hold_back: frozenset[Path] = frozenset(),
 ) -> UploadPackage:
     """Prepare archive exclusions and, optionally, the TAR payload.
 
@@ -321,6 +327,9 @@ def prepare_upload_package(
 
     *work_parent* is where the temporary folder is made; by default beside the
     upload folder (see ``plan_archive_batches``).
+
+    Folders in *hold_back* are left out like changed ones (appended to
+    *skip_changed*): nothing in them is sent loose or archived.
 
     Without *skip_changed*, any folder that changed since the scan raises.
     With a list, changed folders are appended to it instead and none of their
@@ -367,6 +376,8 @@ def prepare_upload_package(
             for folder_plan in plan.folders:
                 _raise_if_cancelled(cancel_event)
                 try:
+                    if folder_plan.folder in hold_back:
+                        raise RuntimeError("held back")
                     snapshots = _validated_folder_snapshots(plan, folder_plan, cancel_event)
                 except RuntimeError:
                     if skip_changed is None:

@@ -482,6 +482,10 @@ class SynchronizeDialog(QDialog):
         if kept:
             size = format_bytes(sum(item.remote.size for item in kept if item.remote))
             parts.append(f"{len(kept):,} archive(s) kept only on QRIScloud ({size}), not downloaded")
+        if self.plan.from_archive_files:
+            parts.append(
+                f"{self.plan.from_archive_files:,} file(s) here were got from an archive on QRIScloud, not sent back"
+            )
         return "<br>".join(parts)
 
     def _tape_banner(self) -> QFrame:
