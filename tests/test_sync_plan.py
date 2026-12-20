@@ -209,7 +209,7 @@ def test_dialog_summary_and_direction_toggle() -> None:
 
     model.setData(model.index(row, COL_TICK), Qt.Unchecked, Qt.CheckStateRole)
     assert not dialog.plan.items[row].checked
-    assert model.data(model.index(row, COL_ACTION)).startswith("(")
+    assert model.data(model.index(row, COL_ACTION)) == "Skip"
     dialog.close()
 
 
@@ -301,3 +301,55 @@ def test_archive_names_say_which_types_they_hold(tmp_path: Path) -> None:
     names = [group.archive_name for group in analyze_upload_tree(root, min_same_type=2).groups]
 
     assert names == ["PILOT_noext_txt.tar"]
+
+
+def test_show_buttons_filter_rows_and_count_them() -> None:
+    from app.gui.sync_dialog import SHOW_CHECK, SHOW_DOWNLOADS, SHOW_TICKED, SHOW_UPLOADS
+
+    dialog = _dialog()
+    labels = {button.property("show"): button.text() for button in dialog.show_buttons.buttons()}
+    uploads = len(dialog.plan.chosen(UPLOAD))
+    assert labels[SHOW_UPLOADS] == f"Uploads {uploads}"
+    for show, expected in (
+        (SHOW_UPLOADS, uploads),
+        (SHOW_DOWNLOADS, len(dialog.plan.chosen(DOWNLOAD))),
+        (SHOW_TICKED, sum(1 for item in dialog.plan.items if item.checked)),
+    ):
+        dialog.proxy.set_show(show)
+        assert dialog.proxy.rowCount() == expected
+    dialog.proxy.set_show(SHOW_CHECK)
+    assert dialog.proxy.rowCount() == sum(1 for item in dialog.plan.items if item.status.name == "CONFLICT")
+    dialog.close()
+
+
+def test_the_main_button_says_what_will_happen() -> None:
+    dialog = _dialog()
+    assert dialog.sync_button.text() == "Download 2 and upload 2"
+    assert dialog.summary_label.text().startswith("Download 2 item(s)")
+    dialog._bulk(checked=False, all_rows=True)
+    assert dialog.sync_button.text() == "Nothing ticked" and not dialog.sync_button.isEnabled()
+    dialog.close()
+
+
+def test_unticked_conflicts_ask_to_be_checked() -> None:
+    from app.core.sync_compare import SyncItem, SyncPlan, SyncStatus
+    from app.gui.sync_dialog import COL_ACTION
+
+    local, remote = FileRecord("a.txt", 10, 1.0e9), FileRecord("a.txt", 12, 1.0e9)
+    plan = SyncPlan(items=[SyncItem("a.txt", SyncStatus.CONFLICT, local=local, remote=remote, checked=False)])
+    dialog = _dialog(plan)
+    assert dialog.model.data(dialog.model.index(0, COL_ACTION)) == "? Check"
+    dialog.close()
+
+
+def test_stripes_follow_the_view_and_edited_rows_stay_visible() -> None:
+    from app.gui.sync_dialog import COL_NAME, SHOW_UPLOADS
+
+    dialog = _dialog()
+    assert dialog.table.alternatingRowColors()
+    assert dialog.model.data(dialog.model.index(0, COL_NAME), Qt.BackgroundRole) is None
+    dialog.proxy.set_show(SHOW_UPLOADS)
+    shown = dialog.proxy.rowCount()
+    dialog.model.toggle_direction(dialog.proxy.mapToSource(dialog.proxy.index(0, 0)).row())
+    assert dialog.proxy.rowCount() == shown  # Not refiltered while editing.
+    dialog.close()

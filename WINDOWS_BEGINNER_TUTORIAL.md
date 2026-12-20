@@ -357,10 +357,10 @@ Use **Preview upload**, read the confirmation, and check the expected folder des
 Once a dataset is on QRIScloud, the three **Synchronise** buttons under the panes are the quickest way to keep it up to date. Each compares the open local folder with the open QRIScloud folder, then shows only the differences, ready to start. The two blue buttons name both folders, for example **Send Survey2024 → drone…** and **Get drone → Survey2024…**:
 
 - **Send** ticks what is new or changed on this computer.
-- **Get** ticks what is new or changed on QRIScloud. Files on tape are marked, and **Untick downloads on tape** leaves them out.
+- **Get** ticks what is new or changed on QRIScloud. Files on tape are marked **On tape**. A purple banner counts them, with **Untick files on tape** to leave them out and **Recall them first…** to bring them back from tape before you download.
 - **Synchronise both ways…** ticks both; the newer copy wins.
 
-Nothing is ever deleted on either side. You can change any row before clicking **Synchronise**.
+Nothing is ever deleted on either side. Each row's **Action** says what happens to it (**↑ Upload**, **↓ Download**, **? Check** or **Skip**); click it to change the direction. The **Show** buttons list just the uploads, downloads, files to check or files on tape. The blue button at the bottom right says what it will do, for example **Download 2 and upload 2**.
 
 ### Automatic packaging for folders of many files
 

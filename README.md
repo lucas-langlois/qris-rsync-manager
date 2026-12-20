@@ -512,31 +512,35 @@ files. The blue **Send** button (its label names both folders, for example
 **Send Survey2024 → drone…**) opens the window with only uploads ticked, the
 blue **Get** button with only downloads ticked, and **Synchronise both
 ways…** with both. Each compares the current local folder with the current
-QRIScloud folder side by side, like WinSCP's synchronise view. Downloads of
-files on tape are marked "on tape", with a warning and an **Untick downloads on
-tape** button; the remote listing includes block counts, so this costs no
-extra login. The app reads
+QRIScloud folder side by side, like WinSCP's synchronise view. The app reads
 both folders (name, size and modified time), then opens a window listing only
-the differences:
+the differences. The top line says what will happen ("Download 2 item(s) ·
+Upload 2 item(s)"). When ticked downloads are on tape, a purple banner says how
+many, with **Untick files on tape** and **Recall them first…** (which closes
+the window and offers the usual recall choices, here or on Bunya). The remote
+listing includes block counts, so this costs no extra login.
 
-| Row colour | Meaning | Default action |
+Each row's **Action** says what happens to it:
+
+| Action | Meaning | Default |
 | --- | --- | --- |
-| Green | Only on this computer, or newer here | Ticked, **→ Upload** |
-| Blue | Only on QRIScloud, or newer there | Ticked, **← Download** |
-| Amber | Same time but a different size | Unticked: you decide |
-| Purple 📦 | A folder that uploads as a `.tar` archive | Ticked, **→ Upload** |
+| **↑ Upload** (green) | Only on this computer, or newer here; 📦 rows upload as a `.tar` archive | Ticked |
+| **↓ Download** (blue) | Only on QRIScloud, or newer there | Ticked |
+| **? Check** (amber) | Same time but a different size | Unticked: you decide |
+| **Skip** (grey) | Unticked: not copied | |
 
 - Tick or untick any row. Click the **Action** cell to swap a file's direction.
-- **Direction** at the top resets the ticks: **Both ways** (newer file wins),
+- **Direction** resets the ticks: **Both ways** (newer file wins),
   **Upload only**, or **Download only**.
-- Select several rows (Shift/Ctrl-click) and use **Tick**, **Untick**,
-  **→ Upload** or **← Download**, or the right-click menu.
-- Filter by name, or tick **Show only ticked** to review what will happen.
-- The summary shows how many items and bytes go each way, and warns when a
-  ticked file would replace a newer copy.
+- **Show** narrows the list, with a count on each button: **All**, **Ticked**,
+  **Uploads**, **Downloads**, **To check** (conflicts and files that would
+  replace a newer copy) and **On tape**. The name filter works on top of it.
+- Select several rows (Shift/Ctrl-click) and use **Selected rows ▾** or the
+  right-click menu to tick, untick, upload or download them.
 
-**Synchronise** asks for confirmation, then uploads the ticked files and, if
-that succeeds, downloads the ticked files. Both write transfer receipts.
+The blue button names what it will do ("Download 2 and upload 2"). It asks for
+confirmation, then uploads the ticked files and, if that succeeds, downloads
+the ticked files. Both write transfer receipts.
 
 Automatic archives are handled the same way as **Upload folder**:
 
