@@ -209,3 +209,29 @@ def test_changed_folder_gets_no_loose_files_either(tmp_path) -> None:
 
     assert changed == [root / "site1"]
     assert rules[-2:] == ["+ /site1/*/", "- /site1/*"]
+
+
+def test_a_packaged_upload_reports_its_steps_for_one_overall_bar(monkeypatch, tmp_path) -> None:
+    monkeypatch.setenv("APPDATA", str(tmp_path / "appdata"))
+    root = _tree(tmp_path)
+    (root / "notes.md").write_bytes(b"loose file")
+    plan = analyze_upload_tree(root, min_same_type=1)
+    profile = Profile(name="Q1", username="u", host="h", rsync_path="rsync.exe")
+    worker = PackagedUploadWorker(profile, plan, "/data/Q1", dry_run=False)
+    monkeypatch.setattr(worker, "_available_profile", lambda *args, **kwargs: profile)
+    monkeypatch.setattr(worker.runner, "run", lambda *_a, **_k: 0)
+    totals: list[float] = []
+    stages: list[tuple[str, float]] = []
+    worker.job_size.connect(totals.append)
+    worker.stage.connect(lambda title, weight: stages.append((title, weight)))
+
+    worker.run()
+
+    loose = plan.scan.total_bytes - plan.archived_bytes
+    assert totals == [loose + 2 * plan.archived_bytes]
+    assert stages == [
+        ("Uploading files that are not archived", loose),
+        ("Building archive batch 1 of 1", plan.archived_bytes),
+        ("Uploading archive batch 1 of 1", plan.archived_bytes),
+    ]
+    assert sum(weight for _title, weight in stages) == totals[0]

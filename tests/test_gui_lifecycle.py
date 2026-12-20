@@ -1785,7 +1785,9 @@ def test_progress_bar_follows_archive_building_and_receipt_checks() -> None:
     assert _app_step_progress("Creating combined_rdata.tar: approximately 27% written\n") == (
         27,
         "Building combined_rdata.tar: 27%",
+        True,
     )
+    assert _app_step_progress("Receipt checksums: 345 of 37,882 files\n")[2] is False
     assert _app_step_progress("Receipt checksums: 345 of 37,882 files\n")[0] == 0
     assert _app_step_progress("Receipt checksums: 37,882 of 37,882 files\n")[0] == 100
     assert _app_step_progress("sending incremental file list\n") is None

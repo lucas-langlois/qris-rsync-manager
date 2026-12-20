@@ -208,3 +208,69 @@ def test_dry_run_leftovers() -> None:
     assert summarize_result("Packaged upload dry run", 12, "").next_step is NextStep.RUN_AGAIN
     assert summarize_result("Dry run", 24, "").advice.endswith("checked.")
     assert "tape" not in summarize_result("Compare download", 30, "").advice
+
+
+# Activity panel --------------------------------------------------------------
+
+
+def test_the_bar_shows_the_whole_job_and_receipt_checks_do_not_move_it(monkeypatch, tmp_path) -> None:
+    window = _window(monkeypatch, tmp_path)
+    window.current_label = "Packaged upload"
+    window._reset_transfer_progress("Packaged upload")
+    window._job_size(400.0)
+    window._job_stage("Uploading files that are not archived", 100.0)
+    window._update_transfer_progress("  1,000  100%   1.00MB/s    0:00:00 (xfr#1, to-chk=0/1)\r")
+    assert window.transfer_progress.value() == 25
+    window._job_stage("Building archive batch 1 of 1", 150.0)
+    window._update_transfer_progress("Creating a_jpg.tar: approximately 50% written\n")
+    assert window.transfer_progress.value() == 43  # (100 + 75) / 400
+    assert window.transfer_status_label.text() == "Building a_jpg.tar: 50%"
+    window._update_transfer_progress("Receipt checksums: 1 of 10 files\n")
+    assert window.transfer_progress.value() == 43
+    window._job_stage("Uploading archive batch 1 of 1", 150.0)
+    assert window.transfer_status_label.text() == "Packaged upload: Uploading archive batch 1 of 1"
+    window._update_transfer_progress("  5,000  50%   2.00MB/s    0:00:05 (xfr#1, to-chk=1/2)\r")
+    assert window.transfer_progress.value() == 81  # (250 + 75) / 400
+    assert "sent at 2.00MB/s" in window.transfer_detail_label.text()
+    window.close()
+
+
+def test_details_are_hidden_by_default_and_the_choice_is_remembered(monkeypatch, tmp_path) -> None:
+    window = _window(monkeypatch, tmp_path)
+    assert window.log_output.isHidden()
+    window.details_button.click()
+    assert not window.log_output.isHidden()
+    window.close()
+
+    window = _window(monkeypatch, tmp_path)
+    assert not window.log_output.isHidden()
+    window.close()
+
+
+def test_an_unexplained_failure_opens_the_details_without_changing_the_preference(monkeypatch, tmp_path) -> None:
+    window = _window(monkeypatch, tmp_path)
+    window._start_worker(_QuickWorker(1), "Rename")
+    _wait_until_idle(window)
+    assert not window.log_output.isHidden()
+    window.close()
+
+    window = _window(monkeypatch, tmp_path)
+    assert window.log_output.isHidden()
+    window.close()
+
+
+def test_a_comparison_shows_its_findings(monkeypatch, tmp_path) -> None:
+    window = _window(monkeypatch, tmp_path)
+    window._start_worker(_QuickWorker(0), "Dry run", show_result=True)
+    _wait_until_idle(window)
+    assert not window.log_output.isHidden()
+    window.close()
+
+
+def test_a_successful_operation_keeps_the_details_closed(monkeypatch, tmp_path) -> None:
+    window = _window(monkeypatch, tmp_path)
+    window._start_worker(_QuickWorker(0), "SSH test", show_result=True)
+    _wait_until_idle(window)
+    assert window.log_output.isHidden()
+    assert window.result_label.text() == "SSH test passed: QRIScloud accepted your key."
+    window.close()
