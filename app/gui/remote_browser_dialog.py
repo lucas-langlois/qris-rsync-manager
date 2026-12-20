@@ -19,7 +19,7 @@ from PySide6.QtWidgets import (
 )
 from app.gui.worker_thread import run_when_started
 
-from app.core.askpass import build_askpass_environment, scrub_askpass_environment
+from app.core.askpass import build_askpass_environment, scrub_askpass_environment, ssh_key_was_rejected
 from app.core.profiles import Profile, fallback_hosts, profile_with_host
 from app.core.remote_dirs import (
     RemoteDirectoryCache,
@@ -39,7 +39,7 @@ class RemoteListWorker(QObject):
         self.passphrase = passphrase
         self.attempts = attempts or [("remote", command)]
         self._cancelled = threading.Event()
-        self._process: subprocess.Popen[str] | None = None
+        self._process: subprocess.Popen[bytes] | None = None
 
     @Slot()
     def run(self) -> None:
@@ -57,9 +57,6 @@ class RemoteListWorker(QObject):
                     command,
                     stdout=subprocess.PIPE,
                     stderr=subprocess.STDOUT,
-                    text=True,
-                    encoding="utf-8",
-                    errors="replace",
                     shell=False,
                     creationflags=creationflags,
                     env=env,
@@ -70,7 +67,7 @@ class RemoteListWorker(QObject):
                     self.finished.emit([], "Remote listing was cancelled.")
                     return
                 try:
-                    output, _ = process.communicate(timeout=60)
+                    output = _decode(process.communicate(timeout=60)[0])
                 except subprocess.TimeoutExpired:
                     output = self._stop_process(process)
                     errors.append(f"{host}: remote listing timed out after 60 seconds.")
@@ -82,6 +79,9 @@ class RemoteListWorker(QObject):
                     self.finished.emit(parse_remote_entries(output), "")
                     return
                 errors.append(f"{host}: {output or f'exit code {process.returncode}'}")
+                if ssh_key_was_rejected(output):
+                    # The other host would refuse the same key: one failed login, not two.
+                    break
             except OSError as exc:
                 errors.append(f"{host}: remote listing failed to start: {exc}")
             finally:
@@ -100,22 +100,27 @@ class RemoteListWorker(QObject):
             killer.start()
 
     @staticmethod
-    def _kill_if_running(process: subprocess.Popen[str]) -> None:
+    def _kill_if_running(process: subprocess.Popen[bytes]) -> None:
         if process.poll() is None:
             process.kill()
 
     @staticmethod
-    def _stop_process(process: subprocess.Popen[str]) -> str:
+    def _stop_process(process: subprocess.Popen[bytes]) -> str:
         if process.poll() is not None:
-            output, _ = process.communicate()
-            return output or ""
+            return _decode(process.communicate()[0])
         process.terminate()
         try:
             output, _ = process.communicate(timeout=5)
         except subprocess.TimeoutExpired:
             process.kill()
             output, _ = process.communicate()
-        return output or ""
+        return _decode(output)
+
+
+def _decode(output: bytes | None) -> str:
+    # Bytes, not text mode: text mode turns a lone "\r" in a file name
+    # (Mac "Icon\r") into a line break.
+    return (output or b"").decode("utf-8", errors="replace")
 
 
 class RemoteBrowserDialog(QDialog):

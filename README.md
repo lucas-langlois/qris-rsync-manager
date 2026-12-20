@@ -169,13 +169,25 @@ See the official [QRISdata collection guide](https://www.qriscloud.org.au/suppor
 1. Start `QRISRsyncManager.exe`.
 2. Create or select a profile.
 3. Click **Test SSH**.
-4. Select a local folder in the left pane.
-5. Load and browse the remote folder in the right pane.
+4. Select a local folder in the left pane (**Browse**, or **Places** for Desktop,
+   Documents or a drive such as `L:`).
+5. Browse the remote folder in the right pane. It is listed when the app opens;
+   click **Load** to list another path.
 6. Choose **Current folder** or **Selected items** under **Transfer scope**.
 7. Use **Compare upload** before uploading.
 8. Use **Upload folder** or **Upload selected items** to transfer data without deleting destination files.
 9. Use **Compare download** before downloading.
 10. Use **Download folder** or **Download selected files** to transfer data into the displayed local folder.
+
+Each profile remembers the local and QRIScloud folders you last had open
+(in `%APPDATA%\QRISRsyncManager\last_folders.json`) and reopens them next
+time. A QRIScloud folder is reopened only if it is in the profile's collection.
+Because the QRIScloud folder is listed as the app opens, a profile with a
+passphrase-protected key asks for the passphrase at start. If the listing
+fails at start, the reason goes to the log and **Load** tries again.
+
+A yellow bar under the Profile box shows anything that stops the app from
+connecting (rsync or SSH not found, no username), with a **Fix** button.
 
 ## Organising Files and Folders
 

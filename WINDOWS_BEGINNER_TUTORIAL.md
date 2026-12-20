@@ -248,10 +248,11 @@ The app tries the other direct host if the first one fails. It records a new ser
 
 ### Learn the browsers before transferring
 
-1. In **Local**, click **Browse** to choose a Windows folder.
+1. In **Local**, click **Browse** to choose a Windows folder, or **Places** to jump to Desktop, Documents or a drive such as `L:`.
 2. Double-click a folder in either table to open it. **Up** moves to its parent folder.
 3. Use **Refresh** to request an up-to-date view. Revisiting a remote folder can show a cached listing until you refresh it.
 4. Before any transfer, read both **Path** boxes. They tell you which local and remote folders you are working with.
+5. Next time you open the app, both panes open at the folders you last used with this profile. The app lists your QRIScloud folder straight away, so it asks for your SSH key passphrase as it opens.
 
 **Checkpoint:** you can see your intended remote destination. If it says permission denied or cannot find the collection, check the username and Q number with the person who invited you.
 

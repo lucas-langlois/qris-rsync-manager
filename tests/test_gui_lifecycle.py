@@ -169,7 +169,7 @@ def test_repeated_threaded_remote_navigation_keeps_workers_alive_until_result_de
             return self.returncode
 
         def communicate(self, timeout=None):
-            return self.output, None
+            return self.output.encode("utf-8"), None
 
     monkeypatch.setattr(
         "app.gui.remote_browser_dialog.subprocess.Popen",

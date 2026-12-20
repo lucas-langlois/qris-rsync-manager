@@ -98,3 +98,49 @@ def test_remote_directory_cache_invalidates_subdirectories_only_for_profile() ->
     assert cache.get(profile, "/data/Q1/a") is None
     assert cache.get(profile, "/data/Q1/a/b") is None
     assert cache.get(other, "/data/Q1/a") == entries
+
+
+def test_parse_remote_entries_keeps_carriage_return_and_trailing_space_in_names() -> None:
+    output = (
+        "f\tIcon\r\t0\t2026-05-25 08:01\t/data/Q8940/Icon\r\n"
+        "f\tnotes.txt \t12\t2026-05-25 08:02\t/data/Q8940/notes.txt \n"
+    )
+
+    entries = parse_remote_entries(output)
+
+    assert [(entry.name, entry.path) for entry in entries] == [
+        ("Icon\r", "/data/Q8940/Icon\r"),
+        ("notes.txt ", "/data/Q8940/notes.txt "),
+    ]
+
+
+def test_remote_list_worker_keeps_a_carriage_return_in_a_file_name(monkeypatch) -> None:
+    from app.gui.remote_browser_dialog import RemoteListWorker
+
+    class FakeProcess:
+        returncode = 0
+
+        def poll(self):
+            return self.returncode
+
+        def communicate(self, timeout=None):
+            return "f\tIcon\r\t0\t2026-05-25 08:01\t/data/Q8940/Icon\r\n".encode("utf-8"), None
+
+    popen_options: dict = {}
+
+    def fake_popen(_command, **kwargs):
+        popen_options.update(kwargs)
+        return FakeProcess()
+
+    monkeypatch.setattr("app.gui.remote_browser_dialog.subprocess.Popen", fake_popen)
+    results: list = []
+    worker = RemoteListWorker(["ssh"], "")
+    worker.finished.connect(lambda entries, error: results.append((entries, error)))
+
+    worker.run()
+
+    # Text mode would turn the "\r" into a line break before parsing.
+    assert not popen_options.get("text")
+    entries, error = results[0]
+    assert error == ""
+    assert [entry.name for entry in entries] == ["Icon\r"]

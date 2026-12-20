@@ -13,7 +13,7 @@ from datetime import datetime
 from dataclasses import replace
 from pathlib import Path
 
-from PySide6.QtCore import QObject, QThread, QTimer, Qt, Signal, Slot
+from PySide6.QtCore import QDir, QObject, QStandardPaths, QThread, QTimer, Qt, Signal, Slot
 from PySide6.QtGui import QTextCursor
 from PySide6.QtWidgets import (
     QApplication,
@@ -64,6 +64,7 @@ from app.core.archive_upload import (
     split_batch_by_folder,
     subset_upload_plan,
 )
+from app.core.last_folders import load_last_folders, save_last_folders, start_remote_path
 from app.core.logging_utils import new_log_file
 from app.core.file_scan import FolderScan, scan_folder
 from app.core.local_delete import LocalDeleteResult, delete_local_paths
@@ -1748,6 +1749,10 @@ class MainWindow(QMainWindow):
         profile_load = load_profiles_result()
         self.profiles = profile_load.profiles
         self._profile_load_diagnostics = profile_load.diagnostics
+        self._last_folders = load_last_folders()
+        # The listing started by open_remote_folder_on_start reports failure
+        # quietly: nobody clicked anything, so no dialog.
+        self._quiet_remote_request_id: int | None = None
         self.current_thread: QThread | None = None
         self.current_worker: (
             CommandWorker
@@ -1809,6 +1814,23 @@ class MainWindow(QMainWindow):
         )
         self.left_stack = QStackedWidget()
         self.status_label = QLabel()
+        # A setup problem that stops transfers is shown here, with one button to fix it.
+        self.setup_banner = QWidget()
+        self.setup_banner.setObjectName("setupBanner")
+        self.setup_banner.setAttribute(Qt.WA_StyledBackground, True)
+        self.setup_banner.setStyleSheet(
+            "#setupBanner { background: #fff4c2; border: 1px solid #e0c35a; border-radius: 4px; }"
+            "#setupBanner QLabel { color: #4d3b00; font-weight: 600; }"
+        )
+        self.setup_banner_label = QLabel()
+        self.setup_banner_label.setWordWrap(True)
+        self.setup_fix_button = QPushButton("Fix")
+        self.setup_fix_button.clicked.connect(self._fix_setup_problem)
+        banner_layout = QHBoxLayout(self.setup_banner)
+        banner_layout.setContentsMargins(10, 6, 10, 6)
+        banner_layout.addWidget(self.setup_banner_label, stretch=1)
+        banner_layout.addWidget(self.setup_fix_button)
+        self.setup_banner.hide()
         self.transfer_progress = QProgressBar()
         self.transfer_progress.setRange(0, 100)
         self.transfer_progress.setValue(0)
@@ -1823,6 +1845,9 @@ class MainWindow(QMainWindow):
         self.local_model.setRootPath("")
         self.local_tree = LocalMoveTreeView()
         self.local_tree.setModel(self.local_model)
+        # The same widths as the QRIScloud pane, so names are not cut short.
+        for column, width in ((0, 280), (1, 90), (2, 110)):
+            self.local_tree.setColumnWidth(column, width)
         self.local_tree.setSortingEnabled(True)
         self.local_tree.sortByColumn(0, Qt.AscendingOrder)
         self.local_tree.setSelectionBehavior(QAbstractItemView.SelectRows)
@@ -1918,6 +1943,7 @@ class MainWindow(QMainWindow):
         profile_layout.addWidget(self.status_label, 1, 0, 1, 8)
         profile_layout.setColumnStretch(1, 1)
         layout.addWidget(self.profile_box)
+        layout.addWidget(self.setup_banner)
 
         mode_row = QHBoxLayout()
         mode_row.addWidget(QLabel("Mode"))
@@ -2095,6 +2121,16 @@ class MainWindow(QMainWindow):
         button = QPushButton("Browse")
         button.clicked.connect(self._browse_local_folder)
         path_row.addWidget(button)
+        self.places_button = QToolButton()
+        self.places_button.setText("Places")
+        self.places_button.setPopupMode(QToolButton.InstantPopup)
+        self.places_button.setMinimumHeight(button.sizeHint().height())
+        self.places_button.setToolTip("Go to a common folder or a drive, including mapped network drives.")
+        places_menu = QMenu(self.places_button)
+        # Filled on opening, so drives mapped while the app runs are listed.
+        places_menu.aboutToShow.connect(lambda: self._fill_places_menu(places_menu))
+        self.places_button.setMenu(places_menu)
+        path_row.addWidget(self.places_button)
         action_row = QHBoxLayout()
         action_row.addWidget(self.local_up_button)
         action_row.addWidget(self.local_refresh_button)
@@ -2149,7 +2185,10 @@ class MainWindow(QMainWindow):
         self._cut_clipboard = None
         profile = self.current_profile()
         if profile:
-            self.remote_path_edit.setText(profile.remote_path)
+            self.remote_path_edit.setText(start_remote_path(self._last_folders, profile))
+            local = self._last_folders.get(profile.name, {}).get("local")
+            if local and Path(local).is_dir():
+                self._set_local_root(local)
         self.collection_pane.cancel()
         self.collection_pane.clear()
         self._refresh_collection_choices()
@@ -2380,6 +2419,24 @@ class MainWindow(QMainWindow):
             self.local_folder_edit.setText(path)
             self._set_local_root(path)
 
+    def _fill_places_menu(self, menu: QMenu) -> None:
+        menu.clear()
+        places = (
+            ("Home", QStandardPaths.HomeLocation),
+            ("Desktop", QStandardPaths.DesktopLocation),
+            ("Documents", QStandardPaths.DocumentsLocation),
+            ("Downloads", QStandardPaths.DownloadLocation),
+        )
+        for label, location in places:
+            path = QStandardPaths.writableLocation(location)
+            if path:
+                menu.addAction(label, lambda path=path: self._set_local_root(path))
+        menu.addSeparator()
+        # Only drive letters: reading a volume name would touch a disconnected network drive.
+        for drive in QDir.drives():
+            path = drive.absolutePath()
+            menu.addAction(QDir.toNativeSeparators(path), lambda path=path: self._set_local_root(path))
+
     def _set_local_root(self, path: str) -> None:
         local = Path(path).expanduser()
         if local.is_file():
@@ -2392,6 +2449,12 @@ class MainWindow(QMainWindow):
             self.local_tree.clearSelection()
         self.local_folder_edit.setText(str(local))
         self.local_tree.setRootIndex(self.local_model.setRootPath(str(local)))
+        self._remember_folder("local", str(local))
+
+    def _remember_folder(self, kind: str, path: str) -> None:
+        profile = self.current_profile()
+        if profile:
+            self._last_folders.setdefault(profile.name, {})[kind] = path
 
     def _refresh_local_tree(self) -> None:
         self._set_local_root(self.local_folder_edit.text() or str(Path.home()))
@@ -2807,6 +2870,10 @@ class MainWindow(QMainWindow):
                     return
                 self.remote_status_label.setText("Remote listing failed.")
                 self._forget_passphrase_if_rejected(error)
+                if request_id == self._quiet_remote_request_id:
+                    self.remote_status_label.setText("Could not open the QRIScloud folder. Click Load to try again.")
+                    self._append_log(f"Opening the QRIScloud folder at start failed:\n{error}\n")
+                    return
                 QMessageBox.warning(self, "Remote listing failed", error)
                 return
             remote_entries = list(entries)
@@ -2843,6 +2910,7 @@ class MainWindow(QMainWindow):
         self.remote_entries_path = path.rstrip("/")
         self.remote_table.current_remote_path = path.rstrip("/") or "/"
         self._populate_remote_table(self.remote_entries)
+        self._remember_folder("remote", self.remote_table.current_remote_path)
 
     def _populate_remote_table(self, entries: list[RemoteEntry]) -> None:
         populate_remote_table(self.remote_table, entries, self.remote_table.current_remote_path or "/")
@@ -4269,6 +4337,12 @@ class MainWindow(QMainWindow):
             self._close_after_stop = False
             self.remote_folder_loader.shutdown()
             self.collection_pane.folder_loader.shutdown()
+            try:
+                # Drop deleted or renamed profiles, so a new profile with an old name starts fresh.
+                names = {profile.name for profile in self.profiles}
+                save_last_folders({name: folders for name, folders in self._last_folders.items() if name in names})
+            except OSError as exc:
+                self._append_log(f"Could not remember the open folders: {exc}\n")
             event.accept()
             return
         if isinstance(self.current_worker, (LocalDeleteWorker, LocalMoveWorker)):
@@ -4422,6 +4496,17 @@ class MainWindow(QMainWindow):
         self.download_button.setEnabled(idle and (not selected_scope or bool(remote_files)))
         self.download_dry_run_button.setEnabled(idle and (not selected_scope or bool(remote_files)))
 
+    def open_remote_folder_on_start(self) -> None:
+        """List the QRIScloud folder at start, as Load would, once the profile can log in."""
+        profile = self.current_profile()
+        if not profile or self._profile_errors(profile, require_rsync=False):
+            return
+        if not is_executable_file(self.detected_ssh):
+            return  # The setup banner already says SSH is missing.
+        self._refresh_remote_table(force=True)
+        if self.remote_thread is not None:
+            self._quiet_remote_request_id = self._remote_request_id
+
     def _profile_errors(self, profile: Profile, require_rsync: bool) -> list[str]:
         errors: list[str] = []
         if not profile.username:
@@ -4469,12 +4554,34 @@ class MainWindow(QMainWindow):
         profile = self.current_profile()
         if not profile:
             self.status_label.setText("No profile loaded.")
+            self.setup_banner.hide()
             return
-        rsync_state = "found" if is_executable_file(profile.rsync_path) else "not found"
-        ssh_state = "found" if is_executable_file(self.detected_ssh) else "not found"
+        rsync_found = is_executable_file(profile.rsync_path)
+        ssh_found = is_executable_file(self.detected_ssh)
+        rsync_state = "found" if rsync_found else "not found"
+        ssh_state = "found" if ssh_found else "not found"
         setup_state = "profile needs a username" if not profile.username else "profile ready to test"
         self.status_label.setText(f"Setup: {setup_state} | Tools: rsync {rsync_state} | SSH {ssh_state}")
         self.status_label.setToolTip(f"rsync: {profile.rsync_path}\nSSH: {self.detected_ssh}")
+        if not (rsync_found and ssh_found):
+            missing = " and ".join(name for name, found in (("rsync", rsync_found), ("SSH", ssh_found)) if not found)
+            problem = f"{missing} was not found on this computer, so the app cannot connect or transfer files."
+        elif not profile.username:
+            problem = "This profile has no QRIScloud username yet, so the app cannot connect."
+        else:
+            problem = ""
+        self.setup_banner_label.setText(problem)
+        self.setup_banner.setVisible(bool(problem))
+
+    def _fix_setup_problem(self) -> None:
+        profile = self.current_profile()
+        tools_found = profile is not None and is_executable_file(profile.rsync_path) and is_executable_file(self.detected_ssh)
+        # Setup checks the tools and builds a whole profile; an existing profile
+        # that only lacks a username just needs editing.
+        if tools_found and not self.needs_first_time_setup():
+            self._edit_profile()
+        else:
+            self._open_setup_guide()
 
 
 def show() -> int:
@@ -4484,4 +4591,6 @@ def show() -> int:
     if window.needs_first_time_setup():
         # A new user: start the guided setup straight away.
         QTimer.singleShot(0, window._open_setup_guide)
+    else:
+        QTimer.singleShot(0, window.open_remote_folder_on_start)
     return app.exec()
