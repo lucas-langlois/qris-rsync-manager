@@ -86,6 +86,17 @@ MSYS2_RSYNC_PATH = Path(r"C:\msys64\usr\bin\rsync.exe")
 MSYS2_SSH_PATH = Path(r"C:\msys64\usr\bin\ssh.exe")
 
 
+def short_folder_name(path: str, fallback: str, limit: int = 24) -> str:
+    """The last part of a Windows or QRIScloud folder path, for a button label."""
+    text = (path or "").strip().replace("\\", "/").rstrip("/")
+    name = text.rsplit("/", 1)[-1] if text else ""
+    if not name:
+        return fallback
+    if len(name) > limit:
+        name = name[: limit - 1] + "…"
+    return name
+
+
 def app_data_dir() -> Path:
     base = Path(os.environ.get("APPDATA", Path.home() / "AppData" / "Roaming"))
     path = base / APP_DIR_NAME

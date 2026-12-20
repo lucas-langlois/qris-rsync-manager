@@ -5,7 +5,7 @@ For researchers who have already been invited to their QRIScloud collection.
 
 The app sets up the connection for you, step by step, and then you practise with one small text file. You do not need Python, PowerShell or programming experience.
 
-**Setup happens inside the app.** The first time you open it, **First-time QRIScloud setup** starts by itself. You can also open it later with **First-time setup** beside the **Profile** controls. This PDF explains each of its pages and then walks you through your first transfers.
+**Setup happens inside the app.** The first time you open it, **First-time QRIScloud setup** starts by itself. You can also open it later from the **Profiles** menu beside the **Profile** controls. This PDF explains each of its pages and then walks you through your first transfers.
 
 Read one step, do it, then check the expected result before continuing.
 
@@ -13,7 +13,7 @@ Read one step, do it, then check the expected result before continuing.
 
 An **upload** copies files from your computer to QRIScloud. A **download** copies them back. The app uses **rsync**, a file-copying program, over **SSH**, an encrypted connection to the server. MSYS2 supplies these programs on Windows. After each transfer, the app writes a **receipt**: a dated list of the files it moved, with a checksum for each one.
 
-The left browser shows **Local** files on your computer. The right browser shows **Remote** files on QRIScloud. A **path** is a file or folder's address, such as `C:\Users\Alex\Documents\Research`.
+The left browser shows **Local** files on your computer. The right browser, **QRIScloud**, shows the files in your collection. A **path** is a file or folder's address, such as `C:\Users\Alex\Documents\Research`.
 
 ### Your route through this guide
 
@@ -76,7 +76,7 @@ You do not download or install the app. It is kept in the same shared folder as 
 
 If you cannot open the shared folder, ask the person who manages the app for your team.
 
-**Expected result:** the app opens with profile controls at the top, Local and Remote browsers, transfer buttons, and a progress bar with the step under way. The detailed log opens with **Show details (log)**. On your first visit, the **First-time QRIScloud setup** window opens on top of it.
+**Expected result:** the app opens with profile controls at the top, Local and QRIScloud browsers, transfer buttons, and a progress bar with the step under way. The detailed log opens with **Show details (log)**. On your first visit, the **First-time QRIScloud setup** window opens on top of it.
 
 The executable contains the application itself. The transfer programs (rsync and SSH) come from MSYS2, which is installed separately. The app checks for them and tells you if they are missing.
 
@@ -84,7 +84,7 @@ The executable contains the application itself. The transfer programs (rsync and
 
 ## Use the in-app setup
 
-If the setup window is not open, click **First-time setup** beside the **Profile** selector at the top of the app. Use **Next** and **Back** to move through its pages. **Next** stays grey until the step on the page is done.
+If the setup window is not open, click **Profiles** beside the **Profile** selector at the top of the app, then **First-time setup…**. Use **Next** and **Back** to move through its pages. **Next** stays grey until the step on the page is done.
 
 | Setup page | What happens | PDF step |
 | --- | --- | --- |
@@ -204,7 +204,7 @@ A **profile** saves connection settings so you do not have to retype them.
 
 | Field | What you should see |
 | --- | --- |
-| Profile name | Your collection ID, for example `Q0101`. You can rename it later with **Edit**. |
+| Profile name | Your collection ID, for example `Q0101`. You can rename it later with **Edit…**. |
 | Username | Your QRIScloud username that has collection access. |
 | Host | `ssh1.qriscloud.org.au`. The app also tries ssh2 by itself. |
 | Remote path | `/data/` followed by your Q number; for example `/data/Q0101`. |
@@ -214,11 +214,11 @@ A **profile** saves connection settings so you do not have to retype them.
 2. If a value is wrong, click **Back** and correct it.
 3. Click **Save profile**.
 
-**Expected result:** the setup window closes, your profile is selected at the top of the app, and the **Remote** panel loads your collection. The app saves the settings, but does not save your QSAC or key passphrase.
+**Expected result:** the setup window closes, your profile is selected at the top of the app, and the **QRIScloud** panel loads your collection. The app saves the settings, but does not save your QSAC or key passphrase.
 
 ### Adding another collection later
 
-Run **First-time setup** again with the other collection ID: it reuses your key and connects without asking for your password. Or click **New** beside the Profile selector and fill in the same fields by hand. When you click **New** or **Edit**, the app fills an empty **SSH key path** from your other profiles. If you try to save a profile with no key, or with a key file that does not exist, the app warns you first.
+Run **First-time setup** again with the other collection ID: it reuses your key and connects without asking for your password. Or click **Profiles** → **New profile…** beside the Profile selector and fill in the same fields by hand. When you create a profile or click **Edit…**, the app fills an empty **SSH key path** from your other profiles. If you try to save a profile with no key, or with a key file that does not exist, the app warns you first.
 
 ### Where is the SSH executable field?
 
@@ -234,10 +234,10 @@ Setup has already tested the login and loaded your collection. Use this step to 
 
 1. Select your profile and click **Test SSH**, at the right of the Profile box.
 2. If you chose a key passphrase in step 5, the app asks for it. This is not your QSAC. The app keeps it only for the current session, so it asks again the next time you open the app. A key without a passphrase is never asked for one.
-3. A green line under the progress bar should say **SSH test passed: QRIScloud accepted your key.** If it is red, read what it says; the details (log) open by themselves when they hold the reason.
-4. In the **Remote** panel, check that **Path** is `/data/` plus your actual collection ID. Click **Load**.
+3. A green line under the progress bar should say **SSH test passed: QRIScloud accepted your key.** If it is red, read what it says; the details (log) open by themselves when they hold the reason. The line under the profile also turns green: **Last login to QRIScloud worked**, with your username. It shows the result of the last login, from **Test SSH** or from opening a QRIScloud folder.
+4. In the **QRIScloud** panel, check that **Path** is `/data/` plus your actual collection ID. Click **Load**.
 
-**Expected result:** the Remote table shows items in your collection, or an empty listing if the collection is empty. A successful SSH test confirms login, but loading the collection is the separate check that your account can access its path.
+**Expected result:** the QRIScloud table shows items in your collection, or an empty listing if the collection is empty. A successful SSH test confirms login, but loading the collection is the separate check that your account can access its path.
 
 The app tries the other direct host if the first one fails. It records a new server key automatically in its own per-user trust file. That is a first-use trust policy, not an independent fingerprint verification. Later connections reject an unexpected server-key change.
 
@@ -277,7 +277,7 @@ Use a practice folder containing only a harmless text file. Do not start with yo
 **Window: QRIS Rsync Manager.**
 
 4. In Local, click **Browse** and choose `QRIS practice upload`. You should see only `hello-qris.txt`.
-5. In Remote, open the collection folder where you have permission to put this practice upload. Ask the collection owner if you are unsure. Keep that destination open; do not create a remote folder with the practice name first.
+5. In the QRIScloud panel, open the collection folder where you have permission to put this practice upload. Ask the collection owner if you are unsure. Keep that destination open; do not create a remote folder with the practice name first.
 6. Set **Transfer scope** to **Current folder**.
 7. Click **Preview upload**.
 8. Read the confirmation. Check the source, destination, and the **Dry run / compare** mode. Click **Yes** only when those are right.
@@ -289,7 +289,7 @@ A **dry run** previews a transfer. It does not copy file data or change destinat
 
 10. Click **Upload folder**. Review the confirmation again. Real transfers may update existing files with the same destination names. They do not delete extra destination files automatically.
 11. Click **Yes** and wait. Watch the progress and Log. Do not close the app or let the computer sleep.
-12. When a green line under the progress bar says the upload finished, click **Refresh** in Remote. Open the newly uploaded `QRIS practice upload` folder. Confirm that `hello-qris.txt` is there.
+12. When a green line under the progress bar says the upload finished, click **Refresh** in the QRIScloud panel. Open the newly uploaded `QRIS practice upload` folder. Confirm that `hello-qris.txt` is there.
 
 The upload also created a folder named `.qris-receipts` inside `QRIS practice upload`, both on your computer and on QRIScloud. It holds the receipt for this transfer. Step 11 explains how to read it.
 
@@ -301,7 +301,7 @@ For a small text file the transfer may finish too fast to show a useful speed or
 
 ## 10. Download into a separate empty folder
 
-Keep the uploaded practice folder open in Remote. Download into a fresh local folder so you can check the result without overwriting the original test file.
+Keep the uploaded practice folder open in the QRIScloud panel. Download into a fresh local folder so you can check the result without overwriting the original test file.
 
 **Window: File Explorer.**
 
@@ -310,7 +310,7 @@ Keep the uploaded practice folder open in Remote. Download into a fresh local fo
 **Window: QRIS Rsync Manager.**
 
 2. In Local, click **Browse** and choose that new empty folder.
-3. In Remote, check that you are **inside** `QRIS practice upload`, and can see `hello-qris.txt`. Do not leave the whole collection open for this download.
+3. In the QRIScloud panel, check that you are **inside** `QRIS practice upload`, and can see `hello-qris.txt`. Do not leave the whole collection open for this download.
 4. Set **Transfer scope** to **Current folder**.
 5. Click **Preview download**. Review the source and destination, confirm the dry run, then read the details (log) that open when it finishes. They should propose downloading the one test file.
 6. After a successful comparison, click **Download folder**. Check the confirmation and click **Yes**.
@@ -354,10 +354,10 @@ Use **Preview upload**, read the confirmation, and check the expected folder des
 
 ### Everyday transfers: Send and Get
 
-Once a dataset is on QRIScloud, the three **Synchronise** buttons at the bottom right are the quickest way to keep it up to date. Each compares the open local folder with the open QRIScloud folder, then shows only the differences, ready to start:
+Once a dataset is on QRIScloud, the three **Synchronise** buttons under the panes are the quickest way to keep it up to date. Each compares the open local folder with the open QRIScloud folder, then shows only the differences, ready to start. The two blue buttons name both folders, for example **Send Survey2024 → drone…** and **Get drone → Survey2024…**:
 
-- **Send to QRIScloud…** ticks what is new or changed on this computer.
-- **Get from QRIScloud…** ticks what is new or changed on QRIScloud. Files on tape are marked, and **Untick downloads on tape** leaves them out.
+- **Send** ticks what is new or changed on this computer.
+- **Get** ticks what is new or changed on QRIScloud. Files on tape are marked, and **Untick downloads on tape** leaves them out.
 - **Synchronise both ways…** ticks both; the newer copy wins.
 
 Nothing is ever deleted on either side. You can change any row before clicking **Synchronise**.
@@ -379,7 +379,7 @@ In a qualifying folder, every file of the qualifying type goes into one archive,
 
 The comparison reports planned archives without building the large TAR files. It compares the loose files, then describes the archive payload the real upload will create. A real packaged upload refreshes generated archives and inventories; it is not necessarily a quick upload of only the changed file.
 
-Successful or cancelled operations remove the temporary files. If a batch still fails after the automatic retries, that batch's temporary archives are deleted as well; earlier batches are already on QRIScloud, and **Send to QRIScloud…** sends the rest later. If someone changes files in a folder during the upload, that folder is skipped and listed in the Log, and the rest carries on: run **Send to QRIScloud…** later to send it. Do not remove it while an operation is active. Existing loose copies on QRIScloud are not automatically deleted when you later upload an archive.
+Successful or cancelled operations remove the temporary files. If a batch still fails after the automatic retries, that batch's temporary archives are deleted as well; earlier batches are already on QRIScloud, and **Send** sends the rest later. If someone changes files in a folder during the upload, that folder is skipped and listed in the Log, and the rest carries on: run **Send** later to send it. Do not remove it while an operation is active. Existing loose copies on QRIScloud are not automatically deleted when you later upload an archive.
 
 Selecting individual local files uploads those selected files without automatic packaging. That is useful when you intentionally need a few separate files, but does not solve storage file-count limits for a large dataset.
 
@@ -472,8 +472,8 @@ Start with the coloured line under the progress bar: it says what happened and h
 | Server key changed / host identification warning | Stop and ask IT or QRIScloud to verify the change. Do not erase trust files or disable the check to make it go away. |
 | Transfer button is disabled | Wait for the active operation to finish. For **Selected items**, select supported items in the correct pane. |
 | Files appear in the wrong folder | Check both Path boxes and the upload/download examples in step 10 before repeating the transfer. |
-| Log says an archive was skipped for lack of space | Archives are built on the source drive, one at a time, and parts can be up to 50 GB. Free some space on that drive, then run **Send to QRIScloud…** to send what was skipped. |
-| Backing up a large shared workspace | Upload one top-level folder at a time. To resume or refresh it later, use **Send to QRIScloud…**, which skips archives already up to date. |
+| Log says an archive was skipped for lack of space | Archives are built on the source drive, one at a time, and parts can be up to 50 GB. Free some space on that drive, then run **Send** to send what was skipped. |
+| Backing up a large shared workspace | Upload one top-level folder at a time. To resume or refresh it later, use **Send**, which skips archives already up to date. |
 | Upload reports quota or too many files | Contact the collection owner/support. Group suitable files into archives; do not delete shared files to make room without agreement. |
 | Log warns that the receipt could not be saved or uploaded | The transfer itself still completed. Check that you can write to the local folder. Any copy reported as saved is still valid. |
 | Download waits a long time or reports I/O errors | Some data may need retrieval from tape. Files on tape show in blue-grey, typed **File on tape**, and the app offers to recall them when you start a download. Select the files or folder, then choose **Tape status and recall → Check tape status…** under the QRIScloud pane. It shows what is on tape and offers to recall it; recalling does not download. Contact support for persistent delays. |

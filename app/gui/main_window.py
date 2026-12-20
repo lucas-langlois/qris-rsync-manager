@@ -8,6 +8,7 @@ import re
 import subprocess
 import sys
 import threading
+from html import escape as html_escape
 import time
 from datetime import datetime
 from dataclasses import replace
@@ -27,6 +28,7 @@ from PySide6.QtWidgets import (
     QToolButton,
     QStyle,
     QSystemTrayIcon,
+    QFrame,
     QGroupBox,
     QHBoxLayout,
     QAbstractItemView,
@@ -75,7 +77,7 @@ from app.core.file_scan import FolderScan, scan_folder
 from app.core.local_delete import LocalDeleteResult, delete_local_paths
 from app.core.local_move import move_local_paths, plan_local_moves
 from app.core.medici import build_recall_medici_files_command, medici_path_for_remote_path
-from app.core.paths import detect_ssh, is_executable_file, logs_dir, write_rsync_file_list
+from app.core.paths import detect_ssh, is_executable_file, logs_dir, short_folder_name, write_rsync_file_list
 from app.core.profiles import (
     Profile,
     adapt_profile_to_this_computer,
@@ -146,6 +148,7 @@ from app.gui.drag_views import (
     IS_DIR_ROLE,
     PATH_ROLE,
     RemoteMoveTree,
+    TAPE_COLOUR,
     populate_remote_table,
     selected_remote_entries,
 )
@@ -1914,6 +1917,9 @@ class MainWindow(QMainWindow):
         )
         self.left_stack = QStackedWidget()
         self.status_label = QLabel()
+        self.status_label.setTextFormat(Qt.RichText)
+        # None until a login is tried; then whether the last one worked.
+        self._connected: bool | None = None
         # A setup problem that stops transfers is shown here, with one button to fix it.
         self.setup_banner = QWidget()
         self.setup_banner.setObjectName("setupBanner")
@@ -1995,6 +2001,11 @@ class MainWindow(QMainWindow):
             parent=self,
         )
         self.remote_status_label = QLabel("Remote browser not loaded.")
+        # Says how much of the open folder is on tape, before anyone tries to download it.
+        self.remote_tape_label = QLabel()
+        self.remote_tape_label.setWordWrap(True)
+        self.remote_tape_label.setStyleSheet(f"color: {TAPE_COLOUR.name()};")
+        self.remote_tape_label.hide()
 
         self.ssh_button = QPushButton("Test SSH")
         self.local_up_button = QPushButton("Up")
@@ -2067,18 +2078,13 @@ class MainWindow(QMainWindow):
         profile_layout = QGridLayout(self.profile_box)
         profile_layout.addWidget(QLabel("Profile"), 0, 0)
         profile_layout.addWidget(self.profile_combo, 0, 1)
-        new_button = QPushButton("New")
-        edit_button = QPushButton("Edit")
-        delete_button = QPushButton("Delete")
-        self.setup_guide_button = QPushButton("First-time setup")
-        profile_layout.addWidget(new_button, 0, 2)
-        profile_layout.addWidget(edit_button, 0, 3)
-        profile_layout.addWidget(delete_button, 0, 4)
-        profile_layout.addWidget(self._profiles_menu_button(), 0, 5)
-        profile_layout.addWidget(self.setup_guide_button, 0, 6)
+        edit_button = QPushButton("Edit…")
+        profile_layout.addWidget(edit_button, 0, 2)
+        # New, Delete, import/export and First-time setup are in the Profiles menu.
+        profile_layout.addWidget(self._profiles_menu_button(), 0, 3)
         # Test SSH checks this profile's connection, so it lives with the profile.
-        profile_layout.addWidget(self.ssh_button, 0, 7)
-        profile_layout.addWidget(self.status_label, 1, 0, 1, 8)
+        profile_layout.addWidget(self.ssh_button, 0, 4)
+        profile_layout.addWidget(self.status_label, 1, 0, 1, 5)
         profile_layout.setColumnStretch(1, 1)
         layout.addWidget(self.profile_box)
         layout.addWidget(self.setup_banner)
@@ -2104,18 +2110,7 @@ class MainWindow(QMainWindow):
 
         layout.addLayout(self._bottom_bar())
 
-        step_row = QHBoxLayout()
-        step_row.addWidget(self.transfer_status_label, stretch=1)
-        step_row.addWidget(self.details_button)
-        layout.addLayout(step_row)
-        progress_row = QHBoxLayout()
-        progress_row.addWidget(self.transfer_progress, stretch=1)
-        progress_row.addWidget(self.transfer_detail_label)
-        # Stop sits with the progress it stops.
-        self.stop_button.setMinimumWidth(90)
-        progress_row.addWidget(self.stop_button)
-        layout.addLayout(progress_row)
-        layout.addWidget(self.result_banner)
+        layout.addWidget(self._activity_card())
         layout.addWidget(self.log_output, stretch=1)
         self._show_details(get_setting("show_details") == "1", remember=False)
 
@@ -2130,10 +2125,7 @@ class MainWindow(QMainWindow):
         self.remote_path_edit.editingFinished.connect(self._sync_remote_collection_combo)
         self.collection_pane.busyChanged.connect(self._collection_pane_busy_changed)
         self.collection_pane.selectionChanged.connect(self._update_transfer_scope_ui)
-        new_button.clicked.connect(self._new_profile)
         edit_button.clicked.connect(self._edit_profile)
-        delete_button.clicked.connect(self._delete_profile)
-        self.setup_guide_button.clicked.connect(self._open_setup_guide)
         self.ssh_button.clicked.connect(self._start_ssh_test)
         self.local_up_button.clicked.connect(self._local_go_up)
         self.local_refresh_button.clicked.connect(self._refresh_local_tree)
@@ -2172,6 +2164,33 @@ class MainWindow(QMainWindow):
         self.remote_table.itemSelectionChanged.connect(self._update_transfer_scope_ui)
         self.remote_table.moveDropped.connect(self._move_remote_items_by_drop)
         self._install_pane_actions()
+
+    def _activity_card(self) -> QFrame:
+        """What is running, how far it is, and how the last run ended, in one box."""
+        card = QFrame()
+        card.setObjectName("activityCard")
+        card.setStyleSheet(
+            "#activityCard { background: palette(base); border: 1px solid palette(mid); border-radius: 5px; }"
+        )
+        card_layout = QVBoxLayout(card)
+        card_layout.setContentsMargins(10, 8, 10, 8)
+        card_layout.setSpacing(6)
+        step_row = QHBoxLayout()
+        step_row.addWidget(self.transfer_status_label, stretch=1)
+        # Stop sits with the progress it stops.
+        self.stop_button.setMinimumWidth(90)
+        step_row.addWidget(self.stop_button)
+        card_layout.addLayout(step_row)
+        progress_row = QHBoxLayout()
+        progress_row.addWidget(self.transfer_progress, stretch=1)
+        progress_row.addWidget(self.transfer_detail_label)
+        card_layout.addLayout(progress_row)
+        card_layout.addWidget(self.result_banner)
+        details_row = QHBoxLayout()
+        details_row.addStretch()
+        details_row.addWidget(self.details_button)
+        card_layout.addLayout(details_row)
+        return card
 
     def _pane_column(self, pane: QWidget, actions: QHBoxLayout) -> QWidget:
         column = QWidget()
@@ -2236,20 +2255,21 @@ class MainWindow(QMainWindow):
             action.setEnabled(button.isEnabled())
 
     def _bottom_bar(self) -> QHBoxLayout:
+        # The everyday buttons come first and stand out; the scope only
+        # affects the expert buttons under the panes.
         bar = QHBoxLayout()
+        self.build_selection_button.setIcon(self.style().standardIcon(QStyle.SP_BrowserReload))
+        for button in (self.send_sync_button, self.get_sync_button):
+            button.setStyleSheet(PRIMARY_BUTTON_STYLE)
+        font = self.build_selection_button.font()
+        font.setBold(True)
+        self.build_selection_button.setFont(font)
+        for button in self._sync_buttons():
+            bar.addWidget(button)
+        bar.addStretch()
         bar.addWidget(QLabel("Transfer scope"))
         bar.addWidget(self.transfer_scope_combo)
         bar.addWidget(self.selection_status_label)
-        bar.addStretch()
-        bar.addWidget(QLabel("Synchronise:"))
-        self.send_sync_button.setIcon(self.style().standardIcon(QStyle.SP_ArrowUp))
-        self.get_sync_button.setIcon(self.style().standardIcon(QStyle.SP_ArrowDown))
-        self.build_selection_button.setIcon(self.style().standardIcon(QStyle.SP_BrowserReload))
-        for button in self._sync_buttons():
-            font = button.font()
-            font.setBold(True)
-            button.setFont(font)
-            bar.addWidget(button)
         return bar
 
     def _sync_buttons(self) -> tuple[QPushButton, ...]:
@@ -2263,10 +2283,11 @@ class MainWindow(QMainWindow):
         return box
 
     def _remote_panel(self) -> QGroupBox:
-        box = QGroupBox("Remote")
+        box = QGroupBox("QRIScloud")
         layout = QVBoxLayout(box)
         layout.addLayout(self._remote_path_row())
         layout.addWidget(self.remote_table, stretch=1)
+        layout.addWidget(self.remote_tape_label)
         layout.addWidget(self.remote_status_label)
         return box
 
@@ -2341,6 +2362,8 @@ class MainWindow(QMainWindow):
         self._pending_remote_force = False
         self._cut_clipboard = None
         self._clear_result()  # Its Run again belongs to the previous profile.
+        self._connected = None
+        self.remote_tape_label.hide()
         profile = self.current_profile()
         if profile:
             self.remote_path_edit.setText(start_remote_path(self._last_folders, profile))
@@ -2447,8 +2470,13 @@ class MainWindow(QMainWindow):
         button.setToolButtonStyle(Qt.ToolButtonTextOnly)
         button.setMinimumHeight(self.ssh_button.sizeHint().height())
         button.setMinimumWidth(90)
-        button.setToolTip("Save, export or import profiles (for example to use them on another computer).")
+        button.setToolTip("New or delete profiles, export or import them, or run First-time setup.")
         menu = QMenu(button)
+        menu.addAction("New profile…", self._new_profile)
+        menu.addAction("Delete this profile…", self._delete_profile)
+        menu.addSeparator()
+        menu.addAction("First-time setup…", self._open_setup_guide)
+        menu.addSeparator()
         menu.addAction("Save profiles", self._save_profiles)
         menu.addSeparator()
         menu.addAction("Export profiles…", self._export_profiles)
@@ -3020,6 +3048,7 @@ class MainWindow(QMainWindow):
                     self.remote_entries = []
                     self.remote_entries_path = ""
                     self.remote_table.clear()
+                    self.remote_tape_label.hide()
                     self.remote_status_label.setText("Remote directory changed while loading. Refresh to view it.")
                 return
             if error:
@@ -3027,17 +3056,22 @@ class MainWindow(QMainWindow):
                     self.remote_status_label.setText("Remote listing cancelled.")
                     return
                 self.remote_status_label.setText("Remote listing failed.")
+                if listing_login_failed(error):
+                    # A missing or unreadable folder is not a failed login.
+                    self._set_connected(False)
                 self._forget_passphrase_if_rejected(error)
                 if request_id == self._quiet_remote_request_id:
                     self.remote_status_label.setText("Could not open the QRIScloud folder. Click Load to try again.")
                     self._append_log(f"Opening the QRIScloud folder at start failed:\n{error}\n")
                     return
+                self._append_log(f"Opening {worker.cache_path} on QRIScloud failed:\n{error}\n")
                 QMessageBox.warning(self, "Remote listing failed", error)
                 return
             remote_entries = list(entries)
             self.remote_directory_cache.put(worker.cache_profile, worker.cache_path, remote_entries)
             self._apply_remote_entries(remote_entries, worker.cache_path)
             self.remote_status_label.setText(f"{len(remote_entries)} items in {worker.cache_path}")
+            self._set_connected(True)
         finally:
             if self.remote_worker is worker:
                 worker.deleteLater()
@@ -3068,7 +3102,21 @@ class MainWindow(QMainWindow):
         self.remote_entries_path = path.rstrip("/")
         self.remote_table.current_remote_path = path.rstrip("/") or "/"
         self._populate_remote_table(self.remote_entries)
+        self._show_tape_note(self.remote_entries)
         self._remember_folder("remote", self.remote_table.current_remote_path)
+
+    def _show_tape_note(self, entries: list[RemoteEntry]) -> None:
+        on_tape = [entry for entry in entries if entry.on_tape]
+        if not on_tape:
+            self.remote_tape_label.hide()
+            return
+        files = sum(1 for entry in entries if not entry.is_dir)
+        size = format_bytes(sum(entry.size for entry in on_tape))
+        self.remote_tape_label.setText(
+            f"{len(on_tape):,} of {files:,} files here are on tape ({size}). "
+            "Recall them before downloading."
+        )
+        self.remote_tape_label.show()
 
     def _populate_remote_table(self, entries: list[RemoteEntry]) -> None:
         populate_remote_table(self.remote_table, entries, self.remote_table.current_remote_path or "/")
@@ -4609,6 +4657,8 @@ class MainWindow(QMainWindow):
     def _operation_chain_finished(self, label: str, exit_code: int, show_result: bool = False, run_again=None) -> None:
         set_keep_awake(False)
         self.setWindowTitle("QRIS Rsync Manager")
+        if label == "SSH test" and exit_code != 130:
+            self._set_connected(exit_code == 0)
         started, self._operation_started = self._operation_started, None
         summary = None
         if show_result and not self._close_after_stop:
@@ -4897,6 +4947,22 @@ class MainWindow(QMainWindow):
         self.download_dry_run_button.setToolTip(
             f"Show what a download from {remote} to {local} would copy. Changes nothing."
         )
+        # The main buttons name both folders, so nobody has to guess where files go.
+        local_name = short_folder_name(self.local_folder_edit.text(), "this computer")
+        remote_name = short_folder_name(self.remote_path_edit.text(), "QRIScloud")
+        self.send_sync_button.setText(f"Send {local_name} → {remote_name}…")
+        self.get_sync_button.setText(f"Get {remote_name} → {local_name}…")
+        self.send_sync_button.setToolTip(
+            f"Compare {local} with {remote} on QRIScloud, then upload what is new or changed "
+            "on this computer. You choose before anything is copied. Nothing is deleted."
+        )
+        self.get_sync_button.setToolTip(
+            f"Compare {remote} on QRIScloud with {local}, then download what is new or changed "
+            "on QRIScloud. You choose before anything is copied. Nothing is deleted."
+        )
+        self.build_selection_button.setToolTip(
+            f"Compare {local} and {remote} side by side, then tick what to upload or download. Nothing is deleted."
+        )
 
         idle = self.current_thread is None and self.compare_thread is None and self.remote_thread is None
         self.upload_button.setEnabled(idle and (not selected_scope or bool(local_items)))
@@ -5011,11 +5077,11 @@ class MainWindow(QMainWindow):
             return
         rsync_found = is_executable_file(profile.rsync_path)
         ssh_found = is_executable_file(self.detected_ssh)
-        rsync_state = "found" if rsync_found else "not found"
-        ssh_state = "found" if ssh_found else "not found"
-        setup_state = "profile needs a username" if not profile.username else "profile ready to test"
-        self.status_label.setText(f"Setup: {setup_state} | Tools: rsync {rsync_state} | SSH {ssh_state}")
-        self.status_label.setToolTip(f"rsync: {profile.rsync_path}\nSSH: {self.detected_ssh}")
+        self.status_label.setText(connection_status_html(self._connected, profile))
+        self.status_label.setToolTip(
+            f"rsync: {profile.rsync_path} ({'found' if rsync_found else 'not found'})\n"
+            f"SSH: {self.detected_ssh} ({'found' if ssh_found else 'not found'})"
+        )
         if not (rsync_found and ssh_found):
             missing = " and ".join(name for name, found in (("rsync", rsync_found), ("SSH", ssh_found)) if not found)
             problem = f"{missing} was not found on this computer, so the app cannot connect or transfer files."
@@ -5026,6 +5092,10 @@ class MainWindow(QMainWindow):
         self.setup_banner_label.setText(problem)
         self.setup_banner.setVisible(bool(problem))
 
+    def _set_connected(self, connected: bool) -> None:
+        self._connected = connected
+        self._update_status()
+
     def _fix_setup_problem(self) -> None:
         profile = self.current_profile()
         tools_found = profile is not None and is_executable_file(profile.rsync_path) and is_executable_file(self.detected_ssh)
@@ -5035,6 +5105,48 @@ class MainWindow(QMainWindow):
             self._edit_profile()
         else:
             self._open_setup_guide()
+
+
+PRIMARY_BUTTON_STYLE = (
+    "QPushButton { background: #1240e0; color: white; border: 1px solid #1240e0; border-radius: 4px;"
+    " padding: 5px 12px; font-weight: 600; }"
+    "QPushButton:hover { background: #0d33b8; }"
+    "QPushButton:pressed { background: #0a2890; }"
+    "QPushButton:focus { border: 2px solid #ff9f1c; }"
+    "QPushButton:disabled { background: #dfe5f7; border-color: #b8c3e6; color: #3d4a73; }"
+)
+
+# Errors that mean ssh never got logged in, as opposed to a folder problem after login.
+# The app's own 60-second listing limit is left out: a huge folder can hit it after a good login.
+LOGIN_FAILURE_MARKERS = (
+    "connection timed out",
+    "operation timed out",
+    "could not resolve hostname",
+    "connection refused",
+    "connection closed",
+    "connection reset",
+    "no route to host",
+    "network is unreachable",
+    "host key verification failed",
+)
+
+
+def listing_login_failed(error: str) -> bool:
+    lowered = error.lower()
+    return ssh_key_was_rejected(error) or any(marker in lowered for marker in LOGIN_FAILURE_MARKERS)
+
+
+def connection_status_html(connected: bool | None, profile: Profile) -> str:
+    """The profile row's coloured dot and one line on the connection."""
+    if not profile.username:
+        colour, text = "#8a5a00", "This profile has no QRIScloud username yet."
+    elif connected is None:
+        colour, text = "#6b7280", "Not connected yet. Test SSH or open a QRIScloud folder."
+    elif connected:
+        colour, text = "#0b6b3a", f"Last login to QRIScloud worked, as {profile.username}."
+    else:
+        colour, text = "#b3261e", "Last login to QRIScloud failed. Show details (log) says why."
+    return f'<span style="color:{colour}">●</span> {html_escape(text)}'
 
 
 def show() -> int:
