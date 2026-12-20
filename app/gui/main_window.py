@@ -5117,8 +5117,10 @@ PRIMARY_BUTTON_STYLE = (
 )
 
 # Errors that mean ssh never got logged in, as opposed to a folder problem after login.
+# The app's own 60-second listing limit is left out: a huge folder can hit it after a good login.
 LOGIN_FAILURE_MARKERS = (
-    "timed out",
+    "connection timed out",
+    "operation timed out",
     "could not resolve hostname",
     "connection refused",
     "connection closed",

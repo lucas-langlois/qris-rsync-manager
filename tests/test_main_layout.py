@@ -76,6 +76,6 @@ def test_a_listing_or_ssh_test_updates_the_connection_line(monkeypatch, tmp_path
 def test_only_login_and_network_errors_count_as_a_failed_login() -> None:
     assert listing_login_failed("ssh1.qriscloud.org.au: Permission denied (publickey).")
     assert listing_login_failed("ssh1: ssh: connect to host ssh1 port 22: Connection timed out")
-    assert listing_login_failed("ssh1: remote listing timed out after 60 seconds.")
+    assert not listing_login_failed("ssh1: remote listing timed out after 60 seconds.")
     assert not listing_login_failed("ssh1: find: '/data/Q0101/nope': No such file or directory")
     assert not listing_login_failed("ssh1: find: '/data/Q0101/x': Permission denied")
