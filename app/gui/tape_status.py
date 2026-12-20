@@ -242,12 +242,21 @@ class TapeStatusDialog(QDialog):
 
     BUNYA_JOB_CREATED = 2
     BUNYA_SUBMIT = 3
+    DOWNLOAD_ANYWAY = 4
 
     def __init__(
-        self, status: TapeStatus, checked_paths: list[str], parent=None, *, default_username: str = ""
+        self,
+        status: TapeStatus,
+        checked_paths: list[str],
+        parent=None,
+        *,
+        default_username: str = "",
+        offer_download: bool = False,
     ) -> None:
         super().__init__(parent)
         self.status = status
+        # Shown before a download: recalling here then starts the download.
+        self.offer_download = offer_download
         self.default_username = default_username
         self.created_job: tuple[Path, Path] | None = None
         self.submit_settings: BunyaSettings | None = None
@@ -319,7 +328,15 @@ class TapeStatusDialog(QDialog):
 
         buttons = QHBoxLayout()
         buttons.addStretch()
-        close = QPushButton("Close")
+        if needs and offer_download:
+            anyway = QPushButton("Download anyway")
+            anyway.setToolTip(
+                "Each file on tape is recalled when the download reaches it. This can take hours, "
+                "and the download may stop with a timeout; Run again then carries on."
+            )
+            anyway.clicked.connect(lambda: self.done(self.DOWNLOAD_ANYWAY))
+            buttons.addWidget(anyway)
+        close = QPushButton("Cancel download" if needs and offer_download else "Close")
         close.clicked.connect(self.reject)
         buttons.addWidget(close)
         layout.addLayout(buttons)
@@ -381,7 +398,9 @@ class TapeStatusDialog(QDialog):
             "and your computer awake until it finishes; closing the app stops it."
         )
         here_text.setWordWrap(True)
-        self.recall_button = QPushButton(f"Recall now ({size})")
+        self.recall_button = QPushButton(
+            f"Recall now, then download ({size})" if self.offer_download else f"Recall now ({size})"
+        )
         self.recall_button.clicked.connect(self.accept)
         here_row = QHBoxLayout()
         here_row.addWidget(here_text, stretch=1)

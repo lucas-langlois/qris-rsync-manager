@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from .profiles import Profile
-from .remote_dirs import build_remote_ssh_base
+from .remote_dirs import build_remote_ssh_base, is_on_tape
 
 
 def medici_path_for_remote_path(remote_path: str) -> str:
@@ -93,17 +93,7 @@ def build_recall_medici_files_command(
 
 # --- Tape status ------------------------------------------------------------------
 #
-# QRISdata collections are a disk cache of the Medici store. A file moved to
-# tape keeps its full listed size but leaves only a stub on disk: checked live
-# on /data/Q5722, a 7.7 MB photo on tape used 1 block (512 bytes). Reading it
-# triggers a slow recall.
-#
-# GPFS stores files of up to about 4 KB inside the inode, so they use 0-1
-# blocks even on disk; the block count says nothing for them, and they are
-# always treated as on disk.
-
-BLOCK_BYTES = 512
-INODE_DATA_MAX_BYTES = 4096
+# The on-tape rule (is_on_tape) lives in remote_dirs, so listings can show it.
 
 
 @dataclass(frozen=True)
@@ -114,9 +104,7 @@ class TapeFile:
 
     @property
     def state(self) -> str:
-        if self.size > INODE_DATA_MAX_BYTES and self.blocks * BLOCK_BYTES < self.size // 2:
-            return "tape"
-        return "disk"
+        return "tape" if is_on_tape(self.size, self.blocks) else "disk"
 
 
 @dataclass

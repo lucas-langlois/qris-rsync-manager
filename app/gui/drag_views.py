@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 
 from PySide6.QtCore import QItemSelectionModel, QMimeData, Qt, Signal
-from PySide6.QtGui import QDrag
+from PySide6.QtGui import QColor, QDrag
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QFileIconProvider,
@@ -154,6 +154,10 @@ class LocalMoveTreeView(QTreeView):
         return str(path if path.is_dir() else path.parent)
 
 
+# Files on tape are shown in blue-grey, with "File on tape" as their type.
+TAPE_COLOUR = QColor("#4a6d8c")
+
+
 class RemoteMoveTree(QTreeWidget):
     """QRIScloud folder browser that looks like the local pane.
 
@@ -208,6 +212,14 @@ class RemoteMoveTree(QTreeWidget):
         item.setTextAlignment(1, Qt.AlignRight | Qt.AlignVCenter)
         if entry.is_dir:
             item.setChildIndicatorPolicy(QTreeWidgetItem.ShowIndicator)
+        if getattr(entry, "on_tape", False):
+            tip = (
+                "Stored on tape. Downloading it waits for a tape recall, which can take hours. "
+                "Use Tape status and recall first."
+            )
+            for column in range(item.columnCount()):
+                item.setForeground(column, TAPE_COLOUR)
+                item.setToolTip(column, tip)
         return item
 
     def _note_item(self, text: str) -> QTreeWidgetItem:

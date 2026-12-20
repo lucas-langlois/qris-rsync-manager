@@ -19,7 +19,7 @@ def test_build_list_remote_entries_command_is_read_only(monkeypatch, tmp_path) -
     assert command[0] == r"C:\msys64\usr\bin\ssh.exe"
     assert "user@ssh1.qriscloud.org.au" in command
     assert "find /data/Q8940 -mindepth 1 -maxdepth 1" in command[-1]
-    assert "-printf '%y\\t%f\\t%s\\t%TY-%Tm-%Td %TH:%TM\\t%p\\n'" in command[-1]
+    assert "-printf '%y\\t%f\\t%s\\t%TY-%Tm-%Td %TH:%TM\\t%b\\t%p\\n'" in command[-1]
     assert "rm " not in command[-1]
     assert "delete" not in command[-1].lower()
     assert "ControlMaster=auto" not in command
@@ -144,3 +144,23 @@ def test_remote_list_worker_keeps_a_carriage_return_in_a_file_name(monkeypatch) 
     entries, error = results[0]
     assert error == ""
     assert [entry.name for entry in entries] == ["Icon\r"]
+
+
+def test_listing_marks_files_on_tape_from_their_block_count() -> None:
+    from app.core.remote_dirs import parse_remote_entries
+
+    output = (
+        "f\tphoto.jpg\t7700000\t2024-01-02 03:04\t1\t/data/Q1/photo.jpg\n"
+        "f\tready.jpg\t7700000\t2024-01-02 03:04\t15040\t/data/Q1/ready.jpg\n"
+        "f\tsmall.txt\t300\t2024-01-02 03:04\t0\t/data/Q1/small.txt\n"
+        "d\tsub\t4096\t2024-01-02 03:04\t0\t/data/Q1/sub\n"
+        "f\told.txt\t9000\t2024-01-02 03:04\t/data/Q1/old.txt\n"
+    )
+    entries = {entry.name: entry for entry in parse_remote_entries(output)}
+
+    assert entries["photo.jpg"].on_tape and entries["photo.jpg"].type_label == "File on tape"
+    assert not entries["ready.jpg"].on_tape
+    assert not entries["small.txt"].on_tape  # Kept in the inode: always on disk.
+    assert not entries["sub"].on_tape
+    assert entries["old.txt"].blocks is None and not entries["old.txt"].on_tape
+    assert entries["photo.jpg"].path == "/data/Q1/photo.jpg"

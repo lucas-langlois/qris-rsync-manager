@@ -9,6 +9,19 @@ from .profiles import Profile
 from .rsync_command import KEY_ONLY_OPTIONS, SSH_KEEPALIVE_OPTIONS
 
 
+# QRISdata collections are a disk cache of the Medici store. A file moved to
+# tape keeps its full listed size but leaves only a stub on disk: checked live
+# on /data/Q5722, a 7.7 MB photo on tape used 1 block (512 bytes). Reading it
+# triggers a slow recall. GPFS stores files of up to about 4 KB inside the
+# inode, so they use 0-1 blocks even on disk; they always count as on disk.
+BLOCK_BYTES = 512
+INODE_DATA_MAX_BYTES = 4096
+
+
+def is_on_tape(size: int, blocks: int) -> bool:
+    return size > INODE_DATA_MAX_BYTES and blocks * BLOCK_BYTES < size // 2
+
+
 @dataclass
 class RemoteEntry:
     kind: str
@@ -16,6 +29,12 @@ class RemoteEntry:
     size: int
     modified: str
     path: str
+    # Allocated 512-byte blocks; None when the listing did not include them.
+    blocks: int | None = None
+
+    @property
+    def on_tape(self) -> bool:
+        return self.kind == "f" and self.blocks is not None and is_on_tape(self.size, self.blocks)
 
     @property
     def is_dir(self) -> bool:
@@ -27,7 +46,7 @@ class RemoteEntry:
             return "File Folder"
         if self.kind == "l":
             return "Symbolic Link"
-        return "File"
+        return "File on tape" if self.on_tape else "File"
 
     @property
     def size_label(self) -> str:
@@ -136,7 +155,8 @@ def build_list_remote_entries_command(
     clean_path = _clean_remote_path(remote_path)
     remote_command = (
         f"find {shlex.quote(clean_path)} -mindepth 1 -maxdepth 1 "
-        "-printf '%y\\t%f\\t%s\\t%TY-%Tm-%Td %TH:%TM\\t%p\\n'"
+        # %b (allocated blocks) tells files on tape apart without reading them.
+        "-printf '%y\\t%f\\t%s\\t%TY-%Tm-%Td %TH:%TM\\t%b\\t%p\\n'"
     )
     return [*build_remote_ssh_base(profile, ssh_path=ssh_path, batch_mode=batch_mode), remote_command]
 
@@ -147,15 +167,21 @@ def parse_remote_entries(output: str) -> list[RemoteEntry]:
     for line in output.split("\n"):
         if not line or line.startswith("** WARNING:"):
             continue
-        parts = line.split("\t", 4)
-        if len(parts) != 5:
+        parts = line.split("\t", 5)
+        if len(parts) == 6:
+            kind, name, size_text, modified, blocks_text, path = parts
+            blocks = int(blocks_text) if blocks_text.isdigit() else None
+        elif len(parts) == 5:
+            # The older listing format, without block counts.
+            kind, name, size_text, modified, path = parts
+            blocks = None
+        else:
             continue
-        kind, name, size_text, modified, path = parts
         try:
             size = int(size_text)
         except ValueError:
             size = 0
-        entries.append(RemoteEntry(kind=kind, name=name, size=size, modified=modified, path=path))
+        entries.append(RemoteEntry(kind=kind, name=name, size=size, modified=modified, path=path, blocks=blocks))
     entries.sort(key=lambda item: (not item.is_dir, item.name.lower()))
     return entries
 
