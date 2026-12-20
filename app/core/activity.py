@@ -11,13 +11,13 @@ from typing import Callable
 
 
 class JobProgress:
-    # Too early, the estimate swings wildly; better to say nothing.
+    # Too early in a step, its speed swings wildly; better to say nothing.
     ETA_AFTER_SECONDS = 20
-    ETA_AFTER_FRACTION = 0.01
 
     def __init__(self, clock: Callable[[], float] = time.monotonic) -> None:
         self._clock = clock
-        self._started = clock()
+        self._step_started = clock()
+        self._rate: float | None = None  # Weight per second, from the last step that moved.
         self.total = 0.0
         self.title = ""
         self._done = 0.0  # Weight of the finished steps.
@@ -29,6 +29,8 @@ class JobProgress:
 
     def begin(self, title: str, weight: float) -> None:
         """Start the next step; the one before counts as finished."""
+        self._remember_rate()
+        self._step_started = self._clock()
         self._done += self._step
         self._step = max(0.0, float(weight))
         self._fraction = 0.0
@@ -45,12 +47,20 @@ class JobProgress:
             return self._fraction  # One step, no plan: the step is the job.
         return min(1.0, (self._done + self._step * self._fraction) / self.total)
 
+    def _remember_rate(self) -> None:
+        # Measured on the current step only: a pass that finds everything
+        # already sent finishes in seconds and says nothing about the rest.
+        elapsed = self._clock() - self._step_started
+        moved = self._fraction * (self._step if self.total > 0 else 1.0)
+        if elapsed >= self.ETA_AFTER_SECONDS and moved > 0:
+            self._rate = moved / elapsed
+
     def seconds_left(self) -> int | None:
-        elapsed = self._clock() - self._started
-        done = self.overall
-        if elapsed < self.ETA_AFTER_SECONDS or done < self.ETA_AFTER_FRACTION or done >= 1:
+        self._remember_rate()
+        if self._rate is None or self.overall >= 1:
             return None
-        return int(elapsed * (1 - done) / done)
+        whole = self.total if self.total > 0 else 1.0
+        return round(whole * (1 - self.overall) / self._rate)
 
 
 def describe_time_left(seconds: int | None) -> str:

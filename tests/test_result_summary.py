@@ -274,3 +274,15 @@ def test_a_successful_operation_keeps_the_details_closed(monkeypatch, tmp_path) 
     assert window.log_output.isHidden()
     assert window.result_label.text() == "SSH test passed: QRIScloud accepted your key."
     window.close()
+
+
+def test_profile_problems_at_start_open_the_details(monkeypatch, tmp_path) -> None:
+    monkeypatch.setenv("APPDATA", str(tmp_path))
+    folder = tmp_path / "QRISRsyncManager"
+    folder.mkdir()
+    (folder / "profiles.json").write_text("{ damaged", encoding="utf-8")
+    QApplication.instance() or QApplication([])
+    window = MainWindow()
+    assert not window.log_output.isHidden()
+    assert "Profile settings:" in window.log_output.toPlainText()
+    window.close()

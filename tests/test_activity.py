@@ -44,6 +44,32 @@ def test_time_left_waits_for_a_reliable_estimate() -> None:
     assert job.seconds_left() is None
 
 
+def test_a_quick_step_does_not_make_a_long_job_look_nearly_done() -> None:
+    clock = _Clock()
+    job = JobProgress(clock)
+    job.set_total(1000)
+    job.begin("loose files, all already on QRIScloud", 500)
+    clock.now += 2
+    job.update(1.0)
+    job.begin("upload", 500)
+    clock.now += 5
+    assert job.seconds_left() is None  # The quick pass gave no speed.
+    job.update(0.1)  # 50 in 25 s: 2 per second.
+    clock.now += 20
+    assert job.seconds_left() == 225  # 450 left at 2 per second.
+
+
+def test_the_last_speed_carries_into_the_next_step() -> None:
+    clock = _Clock()
+    job = JobProgress(clock)
+    job.set_total(1000)
+    job.begin("build", 100)
+    job.update(1.0)
+    clock.now += 50  # 100 in 50 s: 2 per second.
+    job.begin("upload", 100)
+    assert job.seconds_left() == 450  # 900 left at 2 per second.
+
+
 def test_time_left_in_words() -> None:
     assert describe_time_left(None) == ""
     assert describe_time_left(30) == "less than a minute left"

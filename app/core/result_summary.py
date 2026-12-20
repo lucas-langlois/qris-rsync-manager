@@ -107,14 +107,16 @@ def summarize_result(label: str, code: int, output: str) -> ResultSummary:
             f"{label} finished. Some files disappeared while it ran.",
             "This is normal for a folder in use. Everything still there was "
             + ("checked." if dry else "copied."),
+            show_log=True,
         )
     if code == 23:
         return ResultSummary(
             Outcome.WARNING,
             f"{label} finished, but some files or folders were not " + ("checked." if dry else "copied."),
-            "The log names them. Usually a file was open, unreadable or changed while it ran. "
+            "The details below name them. Usually a file was open, unreadable or changed while it ran. "
             f"{again_words}",
             again,
+            show_log=True,
         )
     if code == NO_HOST_CODE:
         return ResultSummary(

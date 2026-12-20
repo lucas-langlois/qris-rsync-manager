@@ -649,6 +649,7 @@ class PackagedUploadWorker(QObject, TransferRetryMixin):
         self._collector = None
         self._last_attempt_profile: Profile | None = None
         self._changed_folders: list[Path] = []
+        self._job_total = 0
 
     @Slot()
     def run(self) -> None:
@@ -700,7 +701,8 @@ class PackagedUploadWorker(QObject, TransferRetryMixin):
             loose_bytes = max(0, self.plan.scan.total_bytes - self.plan.archived_bytes)
             if not self.dry_run:
                 # Each archived byte is read once to build the TAR and once to send it.
-                self.job_size.emit(float(loose_bytes + 2 * self.plan.archived_bytes))
+                self._job_total = loose_bytes + 2 * self.plan.archived_bytes
+                self.job_size.emit(float(self._job_total))
             self.stage.emit(
                 "Comparing files that are not archived" if self.dry_run else "Uploading files that are not archived",
                 float(loose_bytes),
@@ -800,6 +802,9 @@ class PackagedUploadWorker(QObject, TransferRetryMixin):
             f"each deleted before the next. Temporary folder in {batch_plan.work_parent}. "
             "Source files will not be changed; press Stop to cancel.\n"
         )
+        if batch_plan.too_big and self._job_total:
+            self._job_total -= 2 * sum(group.member_bytes for group in batch_plan.too_big)
+            self.job_size.emit(float(max(0, self._job_total)))
         for group in batch_plan.too_big:
             skipped.append(f"{group.folder} ({group.archive_name})")
             self._emit(
@@ -988,7 +993,8 @@ class SyncUploadWorker(PackagedUploadWorker):
             self._receipt_plan = ReceiptPlan("upload", self.local_root, self.remote_path)
             code = 0
             archived = self.archive_plan.archived_bytes if self.archive_plan is not None else 0
-            self.job_size.emit(float(self.loose_bytes + 2 * archived))
+            self._job_total = self.loose_bytes + 2 * archived
+            self.job_size.emit(float(self._job_total))
             if self.loose_list is not None:
                 self.stage.emit("Uploading ticked files", float(self.loose_bytes))
                 self._collector = self._receipt_plan.add_phase(self.local_root, self.remote_path)
@@ -2033,6 +2039,10 @@ class MainWindow(QMainWindow):
         self._update_transfer_scope_ui()
         for diagnostic in self._profile_load_diagnostics:
             self._append_log(f"Profile settings: {diagnostic}\n")
+        if self._profile_load_diagnostics:
+            # Profiles were repaired or restored: the user must see it.
+            self.transfer_status_label.setText("Your saved profiles needed attention. See the details below.")
+            self._show_details(True, remember=False)
 
     def _build_ui(self) -> None:
         central = QWidget()
@@ -4435,6 +4445,7 @@ class MainWindow(QMainWindow):
             self.transfer_status_label.setText(
                 f"{label} finished." if code == 0 else f"{label} finished with exit code {code}."
             )
+            self.transfer_detail_label.clear()  # No time left once it has ended.
         finally:
             if self.current_worker is worker:
                 worker.deleteLater()
@@ -4864,7 +4875,10 @@ class MainWindow(QMainWindow):
         self.log_output.setVisible(shown)
         self.details_button.setText("Hide details" if shown else "Show details (log)")
         if remember:
-            set_setting("show_details", "1" if shown else "0")
+            try:
+                set_setting("show_details", "1" if shown else "0")
+            except OSError:
+                pass  # Only a preference.
 
     def _show_progress_in_title(self, percent: int) -> None:
         # The title shows on the taskbar button, so progress is visible with the window minimised.
