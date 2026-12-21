@@ -381,3 +381,30 @@ def test_the_second_pane_filters_and_goes_back(window, monkeypatch) -> None:
     pane.navigation.back_button.click()
     assert pane.entries_path == "/data/Q0202"
     assert pane.filter_box.text() == ""
+
+
+def test_typing_a_remote_path_opens_it(window, monkeypatch) -> None:
+    pane = window.collection_pane
+    monkeypatch.setattr(
+        window, "_refresh_remote_table", lambda force=False: window._apply_remote_entries([], window.remote_path_edit.text())
+    )
+    monkeypatch.setattr(pane, "refresh", lambda force=False: pane._apply([], pane.current_path()))
+    window._apply_remote_entries([], "/data/Q0101/s")
+    pane.navigate("/data/Q0202/s")
+    window.left_stack.setCurrentWidget(pane)
+    window.show()  # Focus only moves in a visible window.
+    window.activateWindow()
+    for edit, bar, typed, opened in (
+        (window.remote_path_edit, window.remote_navigation.path_bar, "/data/Q0101/x", lambda: window.remote_entries_path),
+        (pane.path_edit, pane.navigation.path_bar, "/data/Q0202/x", lambda: pane.entries_path),
+    ):
+        bar.start_editing()
+        assert edit.hasFocus()
+        edit.setText(typed)
+        QTest.keyClick(edit, Qt.Key_Return)
+        assert (opened(), edit.text()) == (typed, typed)
+        bar.start_editing()
+        edit.setText("/data/Q0101/half ty")
+        window.remote_table.setFocus()
+        assert edit.text() == typed
+        assert not bar.is_editing()

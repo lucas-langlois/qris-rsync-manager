@@ -153,6 +153,7 @@ class PathBar(QStackedWidget):
         self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
         self.setFocusPolicy(Qt.TabFocus)
         self._before = ""
+        self._editing = False
         edit.textChanged.connect(self._text_changed)
         edit.installEventFilter(self)
         self.crumbs.opened.connect(self.opened.emit)
@@ -161,17 +162,20 @@ class PathBar(QStackedWidget):
         self.crumbs.setEnabled(edit.isEnabled())
 
     def is_editing(self) -> bool:
-        return self.currentWidget() is self.edit
+        return self._editing
 
     def start_editing(self) -> None:
         if not self.edit.isEnabled() or self.is_editing():
             return
         self._before = self.edit.text()
+        self._editing = True
         self.setCurrentWidget(self.edit)
         self.edit.setFocus(Qt.OtherFocusReason)
         self.edit.selectAll()
 
     def _stop_editing(self) -> None:
+        # First, so the focus lost by hiding the field does not count as leaving it.
+        self._editing = False
         self.setCurrentWidget(self.crumbs)
         self._text_changed()
 
