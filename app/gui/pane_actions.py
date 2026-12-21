@@ -16,6 +16,7 @@ class PaneAction:
     shortcuts: tuple[str, ...]
     callback: Callable[[], None]
     enabled: Callable[[], bool]
+    in_menu: bool = True  # False: a keyboard shortcut only.
 
 
 def install_pane_actions(view: QAbstractItemView, actions: list[PaneAction | None]) -> dict[str, QAction]:
@@ -58,6 +59,8 @@ def install_pane_actions(view: QAbstractItemView, actions: list[PaneAction | Non
                 menu.addSeparator()
                 continue
             action, spec = entry
+            if not spec.in_menu:
+                continue
             action.setEnabled(_safe_enabled(spec))
             menu.addAction(action)
         try:

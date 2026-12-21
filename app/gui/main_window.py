@@ -72,6 +72,7 @@ from app.core.archive_upload import (
 )
 from app.core.first_setup import detect_ssh_keygen, passphrase_opens_key
 from app.core.keep_awake import set_keep_awake
+from app.core.places import add_recent, load_places, same_folder, save_recent, set_favourite
 from app.core.last_folders import load_last_folders, save_last_folders, start_remote_path
 from app.core.logging_utils import new_log_file
 from app.core.file_scan import FolderScan, scan_folder
@@ -152,6 +153,7 @@ from app.gui.collection_pane import (
     fill_collection_combo,
     sync_collection_combo,
 )
+from app.gui.path_bar import FilterBox, NavigationRow, menu_text
 from app.gui.pane_actions import PaneAction, install_pane_actions
 from app.gui.drag_views import (
     LocalMoveTreeView,
@@ -1868,6 +1870,8 @@ class MainWindow(QMainWindow):
         self.profiles = profile_load.profiles
         self._profile_load_diagnostics = profile_load.diagnostics
         self._last_folders = load_last_folders()
+        self._recent_folders = load_places()["recent"]
+        self._browsing_started = False  # Folders opened while the window is built are not the user's.
         self._sync_mode = MODE_BOTH  # Kept when Synchronise asks to compare again.
         # The listing started by open_remote_folder_on_start reports failure
         # quietly: nobody clicked anything, so no dialog.
@@ -2083,6 +2087,8 @@ class MainWindow(QMainWindow):
         self._build_ui()
         self._set_local_root(str(Path.home()))
         self._load_profile_combo()
+        self.local_navigation.reset(self.local_folder_edit.text())
+        self._browsing_started = True
         self._update_status()
         self._update_transfer_scope_ui()
         for diagnostic in self._profile_load_diagnostics:
@@ -2303,6 +2309,7 @@ class MainWindow(QMainWindow):
         layout = QVBoxLayout(box)
         layout.addLayout(self._folder_row())
         layout.addWidget(self.local_tree, stretch=1)
+        layout.addWidget(self.local_filter.note)
         return box
 
     def _remote_panel(self) -> QGroupBox:
@@ -2310,39 +2317,49 @@ class MainWindow(QMainWindow):
         layout = QVBoxLayout(box)
         layout.addLayout(self._remote_path_row())
         layout.addWidget(self.remote_table, stretch=1)
+        layout.addWidget(self.remote_filter.note)
         layout.addWidget(self.remote_tape_label)
         layout.addWidget(self.remote_status_label)
         return box
 
     def _folder_row(self) -> QVBoxLayout:
         rows = QVBoxLayout()
-        path_row = QHBoxLayout()
-        path_row.addWidget(QLabel("Path"))
-        path_row.addWidget(self.local_folder_edit, stretch=1)
+        self.local_navigation = NavigationRow(
+            self.local_folder_edit, "local", self.local_up_button, self.local_refresh_button, self.local_tree
+        )
+        self.local_navigation.openRequested.connect(self._open_local_folder)
+        self.local_navigation.path_bar.typed.connect(self._open_local_folder)
+        self.local_navigation.path_bar.left.connect(self._local_path_left)
         button = QPushButton("Browse")
         button.clicked.connect(self._browse_local_folder)
-        path_row.addWidget(button)
-        self.places_button = QToolButton()
-        self.places_button.setText("Places")
-        self.places_button.setPopupMode(QToolButton.InstantPopup)
-        self.places_button.setMinimumHeight(button.sizeHint().height())
-        self.places_button.setToolTip("Go to a common folder or a drive, including mapped network drives.")
-        places_menu = QMenu(self.places_button)
-        # Filled on opening, so drives mapped while the app runs are listed.
-        places_menu.aboutToShow.connect(lambda: self._fill_places_menu(places_menu))
-        self.places_button.setMenu(places_menu)
-        path_row.addWidget(self.places_button)
+        self.local_navigation.add_button(button)
+        self.places_button = self._places_menu_button(
+            "local", "Favourites, recent folders, common folders and drives, including mapped network drives."
+        )
+        self.local_navigation.add_button(self.places_button)
+        self.local_filter = FilterBox(self.local_tree, self._update_transfer_scope_ui)
         action_row = QHBoxLayout()
-        action_row.addWidget(self.local_up_button)
-        action_row.addWidget(self.local_refresh_button)
         action_row.addWidget(self.local_new_folder_button)
         action_row.addWidget(self.local_rename_button)
         action_row.addWidget(self.local_move_button)
         action_row.addWidget(self.local_delete_button)
-        action_row.addStretch()
-        rows.addLayout(path_row)
+        action_row.addWidget(self.local_filter, stretch=1)
+        rows.addWidget(self.local_navigation)
         rows.addLayout(action_row)
         return rows
+
+    def _places_menu_button(self, side: str, tooltip: str) -> QToolButton:
+        """The Places button of a pane: "local", "right" or "left" (the second collection pane)."""
+        button = QToolButton()
+        button.setText("Places")
+        button.setPopupMode(QToolButton.InstantPopup)
+        button.setMinimumHeight(QPushButton("Places").sizeHint().height())
+        button.setToolTip(tooltip)
+        menu = QMenu(button)
+        # Filled on opening, so new favourites and newly mapped drives are listed.
+        menu.aboutToShow.connect(lambda: self._fill_places_menu(menu, side))
+        button.setMenu(menu)
+        return button
 
     def _remote_path_row(self) -> QVBoxLayout:
         rows = QVBoxLayout()
@@ -2350,19 +2367,26 @@ class MainWindow(QMainWindow):
         collection_row.addWidget(QLabel("Collection"))
         collection_row.addWidget(self.remote_collection_combo, stretch=1)
         rows.addLayout(collection_row)
-        path_row = QHBoxLayout()
-        path_row.addWidget(QLabel("Path"))
-        path_row.addWidget(self.remote_path_edit, stretch=1)
-        path_row.addWidget(self.remote_load_button)
+        self.remote_navigation = NavigationRow(
+            self.remote_path_edit, "remote", self.remote_up_button, self.remote_refresh_button, self.remote_table
+        )
+        self.remote_navigation.openRequested.connect(self._navigate_remote_path)
+        self.remote_navigation.path_bar.typed.connect(self._remote_path_typed)
+        self.remote_navigation.add_button(self.remote_load_button)
+        places_tooltip = "Favourite and recent QRIScloud folders."
+        self.remote_places_button = self._places_menu_button("right", places_tooltip)
+        self.remote_navigation.add_button(self.remote_places_button)
+        self.collection_places_button = self._places_menu_button("left", places_tooltip)
+        self.collection_pane.navigation.add_button(self.collection_places_button)
+        self.collection_pane.folderOpened.connect(lambda path: self._note_recent("remote", path))
+        self.remote_filter = FilterBox(self.remote_table, self._update_transfer_scope_ui)
         action_row = QHBoxLayout()
-        action_row.addWidget(self.remote_up_button)
-        action_row.addWidget(self.remote_refresh_button)
         action_row.addWidget(self.remote_new_folder_button)
         action_row.addWidget(self.remote_rename_button)
         action_row.addWidget(self.remote_move_button)
         action_row.addWidget(self.remote_delete_button)
-        action_row.addStretch()
-        rows.addLayout(path_row)
+        action_row.addWidget(self.remote_filter, stretch=1)
+        rows.addWidget(self.remote_navigation)
         rows.addLayout(action_row)
         return rows
 
@@ -2387,6 +2411,7 @@ class MainWindow(QMainWindow):
         self._clear_result()  # Its Run again belongs to the previous profile.
         self._connected = None
         self.remote_tape_label.hide()
+        self.remote_navigation.reset()
         profile = self.current_profile()
         if profile:
             self.remote_path_edit.setText(start_remote_path(self._last_folders, profile))
@@ -2625,11 +2650,79 @@ class MainWindow(QMainWindow):
     def _browse_local_folder(self) -> None:
         path = QFileDialog.getExistingDirectory(self, "Select local folder", str(Path.home()))
         if path:
-            self.local_folder_edit.setText(path)
             self._set_local_root(path)
 
-    def _fill_places_menu(self, menu: QMenu) -> None:
+    def _open_local_folder(self, path: str) -> None:
+        """Open a folder the user typed or picked, and say so when it is not there."""
+        if not path or not Path(path).expanduser().exists():
+            self._local_path_left()
+            self._show_errors([f"This folder was not found: {path}\n\nIf it is on a network drive, check the drive is connected."])
+            return
+        self._set_local_root(path)
+
+    def _local_path_left(self) -> None:
+        """The path field was left without Enter: open what was typed, or go back to the folder shown."""
+        typed = self.local_folder_edit.text().strip().strip('"')
+        if typed and Path(typed).expanduser().is_dir():
+            self._set_local_root(typed)
+        else:
+            self.local_folder_edit.setText(str(Path(self.local_model.filePath(self.local_tree.rootIndex()))))
+
+    def _remote_path_typed(self, path: str) -> None:
+        self.remote_path_edit.setText(path)
+        self._sync_remote_collection_combo()
+        self._refresh_remote_table(force=True)
+
+    def _note_recent(self, kind: str, path: str) -> None:
+        if self._browsing_started:
+            self._recent_folders[kind] = add_recent(self._recent_folders[kind], path, kind)
+
+    def _toggle_favourite(self, kind: str, path: str, favourite: bool) -> None:
+        try:
+            set_favourite(path, kind, favourite)
+        except OSError as exc:
+            self._show_errors([f"Could not save your favourites: {exc}"])
+
+    def _fill_places_menu(self, menu: QMenu, side: str = "local") -> None:
         menu.clear()
+        for submenu in menu.findChildren(QMenu):
+            submenu.deleteLater()
+        if side == "local":
+            kind, current, open_folder = "local", self.local_folder_edit.text(), self._open_local_folder
+        elif side == "right":
+            kind, current, open_folder = "remote", self.remote_path_edit.text(), self._navigate_remote_path
+        else:
+            kind, current, open_folder = "remote", self.collection_pane.current_path(), self.collection_pane.navigate
+        # During a transfer the QRIScloud panes stay on their folder, as Up does.
+        browsing = side == "local" or (self.remote_up_button if side == "right" else self.collection_pane.up_button).isEnabled()
+
+        def shown(path: str) -> str:
+            return menu_text(QDir.toNativeSeparators(path) if kind == "local" else path)
+
+        favourites = load_places()["favourites"][kind]
+        for path in favourites:
+            menu.addAction(f"★  {shown(path)}", lambda path=path: open_folder(path)).setEnabled(browsing)
+        saved = any(same_folder(path, current, kind) for path in favourites)
+        if favourites:
+            menu.addSeparator()
+        if not saved and current.strip():
+            menu.addAction(
+                "Add this folder to favourites", lambda: self._toggle_favourite(kind, current.strip(), True)
+            )
+        if favourites:
+            remove = menu.addMenu("Remove a favourite")
+            for path in favourites:
+                remove.addAction(shown(path), lambda path=path: self._toggle_favourite(kind, path, False))
+        recent = [path for path in self._recent_folders[kind] if not same_folder(path, current, kind)]
+        recent_menu = menu.addMenu("Recent folders")
+        recent_menu.setEnabled(bool(recent) and browsing)
+        for path in recent:
+            recent_menu.addAction(shown(path), lambda path=path: open_folder(path))
+        if kind == "local":
+            menu.addSeparator()
+            self._add_common_places(menu)
+
+    def _add_common_places(self, menu: QMenu) -> None:
         places = (
             ("Home", QStandardPaths.HomeLocation),
             ("Desktop", QStandardPaths.DesktopLocation),
@@ -2652,6 +2745,8 @@ class MainWindow(QMainWindow):
             local = local.parent
         if not local.exists():
             return
+        if Path(self.local_model.filePath(self.local_tree.rootIndex())) != local:
+            self.local_filter.clear()  # It belonged to the previous folder.
         if self.local_folder_edit.text() != str(local):
             # Otherwise the old, now invisible, selection would still drive
             # Delete, Rename, Cut and the Paste target.
@@ -2659,6 +2754,8 @@ class MainWindow(QMainWindow):
         self.local_folder_edit.setText(str(local))
         self.local_tree.setRootIndex(self.local_model.setRootPath(str(local)))
         self._remember_folder("local", str(local))
+        self.local_navigation.opened(str(local))
+        self._note_recent("local", str(local))
 
     def _remember_folder(self, kind: str, path: str) -> None:
         profile = self.current_profile()
@@ -2718,9 +2815,18 @@ class MainWindow(QMainWindow):
         def has_remote_selection(side: str) -> bool:
             return bool(self._remote_pane_state(side)[3])
 
+        def browsing_keys(navigation: NavigationRow, filter_box: FilterBox) -> list[PaneAction]:
+            return [
+                PaneAction("Back", ("Alt+Left",), lambda: navigation.go(-1), lambda: navigation.can_go(-1), False),
+                PaneAction("Forward", ("Alt+Right",), lambda: navigation.go(1), lambda: navigation.can_go(1), False),
+                PaneAction("Type a path", ("Ctrl+L", "Alt+D"), navigation.path_bar.start_editing, lambda: True, False),
+                PaneAction("Filter this folder", ("Ctrl+F",), filter_box.start, lambda: True, False),
+            ]
+
         install_pane_actions(
             self.local_tree,
             [
+                *browsing_keys(self.local_navigation, self.local_filter),
                 PaneAction("Open", ("Return", "Enter"), open_local, lambda: selected_local_dir() is not None),
                 PaneAction("Up one level", ("Backspace",), self._local_go_up, self.local_up_button.isEnabled),
                 PaneAction("Refresh", ("F5",), self._refresh_local_tree, self.local_refresh_button.isEnabled),
@@ -2742,6 +2848,7 @@ class MainWindow(QMainWindow):
         install_pane_actions(
             self.remote_table,
             [
+                *browsing_keys(self.remote_navigation, self.remote_filter),
                 PaneAction("Open", ("Return", "Enter"), lambda: open_remote(right),
                            lambda: self.remote_up_button.isEnabled() and selected_remote_dir(right) is not None),
                 PaneAction("Up one level", ("Backspace",), self._remote_go_up, self.remote_up_button.isEnabled),
@@ -2769,6 +2876,7 @@ class MainWindow(QMainWindow):
         install_pane_actions(
             pane.table,
             [
+                *browsing_keys(pane.navigation, pane.filter_box),
                 PaneAction("Open", ("Return", "Enter"), lambda: open_remote("left"),
                            lambda: pane.refresh_button.isEnabled() and selected_remote_dir("left") is not None),
                 PaneAction("Up one level", ("Backspace",), pane.go_up, pane.up_button.isEnabled),
@@ -2799,10 +2907,9 @@ class MainWindow(QMainWindow):
         return [path for path in self._selected_local_paths() if path.is_file()]
 
     def _selected_local_paths(self) -> list[Path]:
-        indexes = self.local_tree.selectionModel().selectedRows(0)
         paths: list[Path] = []
-        for index in indexes:
-            path = Path(self.local_model.filePath(index)).expanduser()
+        for selected in self.local_tree.selected_paths():
+            path = Path(selected).expanduser()
             if path.exists():
                 paths.append(path)
         return paths
@@ -3124,12 +3231,16 @@ class MainWindow(QMainWindow):
             self._refresh_remote_table(force=pending_force)
 
     def _apply_remote_entries(self, entries: list[RemoteEntry], path: str) -> None:
+        if path.rstrip("/") != self.remote_entries_path:
+            self.remote_filter.clear()  # It belonged to the previous folder.
         self.remote_entries = list(entries)
         self.remote_entries_path = path.rstrip("/")
         self.remote_table.current_remote_path = path.rstrip("/") or "/"
         self._populate_remote_table(self.remote_entries)
         self._show_tape_note(self.remote_entries)
         self._remember_folder("remote", self.remote_table.current_remote_path)
+        self.remote_navigation.opened(self.remote_table.current_remote_path)
+        self._note_recent("remote", self.remote_table.current_remote_path)
 
     def _show_tape_note(self, entries: list[RemoteEntry]) -> None:
         on_tape = [entry for entry in entries if entry.on_tape]
@@ -4074,7 +4185,7 @@ class MainWindow(QMainWindow):
                     self.collection_pane.path_edit.setText(path)
                     self.collection_pane.entries = []
                     self.collection_pane.entries_path = ""
-                    self.collection_pane.table.setRowCount(0)
+                    self.collection_pane.table.clear()
                     self.collection_pane._path_edited()
                     return
             except ValueError:
@@ -4932,6 +5043,7 @@ class MainWindow(QMainWindow):
             try:
                 # Drop deleted or renamed profiles, so a new profile with an old name starts fresh.
                 names = {profile.name for profile in self.profiles}
+                save_recent(self._recent_folders)
                 save_last_folders({name: folders for name, folders in self._last_folders.items() if name in names})
             except OSError as exc:
                 self._append_log(f"Could not remember the open folders: {exc}\n")

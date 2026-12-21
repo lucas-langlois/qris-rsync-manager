@@ -235,7 +235,7 @@ Setup has already tested the login and loaded your collection. Use this step to 
 1. Select your profile and click **Test SSH**, at the right of the Profile box.
 2. If you chose a key passphrase in step 5, the app asks for it. This is not your QSAC. The app keeps it only for the current session, so it asks again the next time you open the app. A key without a passphrase is never asked for one.
 3. A green line under the progress bar should say **SSH test passed: QRIScloud accepted your key.** If it is red, read what it says; the details (log) open by themselves when they hold the reason. The line under the profile also turns green: **Last login to QRIScloud worked**, with your username. It shows the result of the last login, from **Test SSH** or from opening a QRIScloud folder.
-4. In the **QRIScloud** panel, check that **Path** is `/data/` plus your actual collection ID. Click **Load**.
+4. In the **QRIScloud** panel, check that the path above the list shows your actual collection ID, such as `Q0101`. Click **Load**.
 
 **Expected result:** the QRIScloud table shows items in your collection, or an empty listing if the collection is empty. A successful SSH test confirms login, but loading the collection is the separate check that your account can access its path.
 
@@ -244,9 +244,9 @@ The app tries the other direct host if the first one fails. It records a new ser
 ### Learn the browsers before transferring
 
 1. In **Local**, click **Browse** to choose a Windows folder, or **Places** to jump to Desktop, Documents or a drive such as `L:`.
-2. Double-click a folder in either table to open it. **Up** moves to its parent folder.
-3. Use **Refresh** to request an up-to-date view. Revisiting a remote folder can show a cached listing until you refresh it.
-4. Before any transfer, read both **Path** boxes. They tell you which local and remote folders you are working with.
+2. Double-click a folder in either table to open it. The arrow buttons go **Back**, **Forward** and **Up** to the parent folder; hold the mouse over a button to see its name. You can also click any folder in the path above the list. Click a column header to sort, and type in **Filter this folder** to show only matching names. To keep a folder handy, open it and choose **Places**, then **Add this folder to favourites**.
+3. Use **Refresh** (the circular arrows) to request an up-to-date view. Revisiting a remote folder can show a cached listing until you refresh it.
+4. Before any transfer, read the path above each list. They tell you which local and remote folders you are working with.
 5. Next time you open the app, both panes open at the folders you last used with this profile, and the app lists your QRIScloud folder straight away (asking for the key passphrase first, if your key has one).
 
 **Checkpoint:** you can see your intended remote destination. If it says permission denied or cannot find the collection, check the username and Q number with the person who invited you.
@@ -289,7 +289,7 @@ A **dry run** previews a transfer. It does not copy file data or change destinat
 
 10. Click **Upload folder**. Review the confirmation again. Real transfers may update existing files with the same destination names. They do not delete extra destination files automatically.
 11. Click **Yes** and wait. Watch the progress and Log. Do not close the app or let the computer sleep.
-12. When a green line under the progress bar says the upload finished, click **Refresh** in the QRIScloud panel. Open the newly uploaded `QRIS practice upload` folder. Confirm that `hello-qris.txt` is there.
+12. When a green line under the progress bar says the upload finished, click **Refresh** (the circular arrows) in the QRIScloud panel. Open the newly uploaded `QRIS practice upload` folder. Confirm that `hello-qris.txt` is there.
 
 The upload also created a folder named `.qris-receipts` inside `QRIS practice upload`, both on your computer and on QRIScloud. It holds the receipt for this transfer. Step 11 explains how to read it.
 
