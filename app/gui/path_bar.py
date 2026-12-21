@@ -226,6 +226,7 @@ class NavigationRow(QWidget):
     ) -> None:
         super().__init__(parent)
         self.history = FolderHistory()
+        self._going: tuple[int, str] | None = None  # Back or Forward, until its folder has opened.
         self.view = view
         self.up_button = up_button
         self.back_button = QPushButton()
@@ -261,11 +262,16 @@ class NavigationRow(QWidget):
 
     def opened(self, path: str) -> None:
         """The pane now shows *path*."""
-        self.history.visit(path)
+        if self._going is not None and self._going[1] == path:
+            self.history.go(self._going[0])
+        else:
+            self.history.visit(path)
+        self._going = None
         self._update_buttons()
 
     def reset(self, path: str = "") -> None:
         self.history.clear()
+        self._going = None
         if path:
             self.history.visit(path)
         self._update_buttons()
@@ -275,9 +281,9 @@ class NavigationRow(QWidget):
 
     def go(self, step: int) -> None:
         if self.can_go(step):
-            path = self.history.go(step)
-            self._update_buttons()
-            self.openRequested.emit(path)
+            # The history moves once the folder has opened, so a failed Back changes nothing.
+            self._going = (step, self.history.peek(step))
+            self.openRequested.emit(self._going[1])
 
     def _update_buttons(self) -> None:
         self.back_button.setEnabled(self.can_go(-1))

@@ -68,14 +68,13 @@ def test_history_goes_back_and_forward_and_drops_the_old_branch() -> None:
     history = FolderHistory()
     for path in ("a", "b", "b", "c"):
         history.visit(path)
-    assert history.go(-1) == "b"
-    history.visit("b")  # The pane reports the folder it opened.
-    assert history.go(1) == "c"
-    assert history.go(1) == ""
+    assert history.peek(-1) == "b"
     history.go(-1)
+    assert (history.peek(-1), history.peek(1)) == ("a", "c")
     history.visit("d")
     assert not history.can_go(1)
-    assert history.go(-1) == "b"
+    assert history.peek(1) == ""
+    assert history.peek(-1) == "b"
 
 
 def test_recent_keeps_only_the_deepest_folder_of_a_walk() -> None:
@@ -319,3 +318,66 @@ def test_switching_to_collection_mode_on_the_same_collection_moves_the_left_pane
     window.collection_pane.path_edit.setText("/data/Q0101")
     window.mode_combo.setCurrentIndex(1)
     assert window.collection_pane.current_path() == "/data/Q0202"
+
+
+# --- found in review -------------------------------------------------------------------------
+
+
+def test_redrawing_a_big_filtered_folder_does_not_freeze(window) -> None:
+    folder = "/data/Q0101/big"
+    entries = _entries(folder, *(f"f{number}.jpg" for number in range(20_000)))
+    window.remote_path_edit.setText(folder)
+    window._apply_remote_entries(entries, folder)
+    window.remote_filter.setText("12")
+    started = time.monotonic()
+    window._apply_remote_entries(entries, folder)
+    # Under a second; 7 seconds when the tree was cleared with its rows hidden.
+    assert time.monotonic() - started < 4
+    assert len(_names(window.remote_table)) < 2_000
+
+
+def test_a_failed_back_leaves_the_history_alone(window, monkeypatch) -> None:
+    works = [True]
+
+    def open_now(force=False):
+        if works[0]:
+            window._apply_remote_entries([], window.remote_path_edit.text())
+
+    monkeypatch.setattr(window, "_refresh_remote_table", open_now)
+    for path in ("/data/Q0101", "/data/Q0101/a"):
+        window._navigate_remote_path(path)
+    works[0] = False
+    window.remote_navigation.back_button.click()
+    assert window.remote_navigation.back_button.isEnabled()
+    assert not window.remote_navigation.forward_button.isEnabled()
+    works[0] = True
+    window.remote_navigation.back_button.click()
+    assert window.remote_entries_path == "/data/Q0101"
+    assert window.remote_navigation.forward_button.isEnabled()
+
+
+def test_leaving_a_remote_path_field_shows_the_open_folder_again(window) -> None:
+    window._apply_remote_entries([], "/data/Q0101/s")
+    window.collection_pane._apply([], "/data/Q0202/s")
+    for edit, bar, opened in (
+        (window.remote_path_edit, window.remote_navigation.path_bar, "/data/Q0101/s"),
+        (window.collection_pane.path_edit, window.collection_pane.navigation.path_bar, "/data/Q0202/s"),
+    ):
+        edit.setText("/data/Q0101/never opened")
+        bar.left.emit()
+        assert edit.text() == opened
+
+
+def test_the_second_pane_filters_and_goes_back(window, monkeypatch) -> None:
+    pane = window.collection_pane
+    monkeypatch.setattr(
+        pane, "refresh", lambda force=False: pane._apply(_entries(pane.current_path(), "a.csv", "b.jpg"), pane.current_path())
+    )
+    pane.navigate("/data/Q0202")
+    pane.navigate("/data/Q0202/x")
+    pane.table.selectAll()
+    pane.filter_box.setText("csv")
+    assert [entry.name for entry in pane.selected_entries()] == ["a.csv"]
+    pane.navigation.back_button.click()
+    assert pane.entries_path == "/data/Q0202"
+    assert pane.filter_box.text() == ""

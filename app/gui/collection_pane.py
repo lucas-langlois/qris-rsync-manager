@@ -172,6 +172,7 @@ class CollectionPane(QGroupBox):
         self.up_button.clicked.connect(self.go_up)
         self.navigation.openRequested.connect(self.navigate)
         self.navigation.path_bar.typed.connect(self._path_typed)
+        self.navigation.path_bar.left.connect(self._path_left)
         self.path_edit.editingFinished.connect(self._path_edited)
         self.table.itemDoubleClicked.connect(self._double_clicked)
         self.table.itemSelectionChanged.connect(self.selectionChanged.emit)
@@ -292,6 +293,12 @@ class CollectionPane(QGroupBox):
         self.path_edit.setText(path)
         self._path_edited()
         self.refresh(force=True)
+
+    def _path_left(self) -> None:
+        """The path field was left without Enter: show the open folder again, unless Load was clicked."""
+        if self.entries_path and not self.load_button.underMouse():
+            self.path_edit.setText(self.entries_path)
+        self._path_edited()
 
     def _path_edited(self) -> None:
         sync_collection_combo(self.collection_combo, self.current_path())

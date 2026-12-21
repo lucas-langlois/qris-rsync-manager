@@ -2372,6 +2372,7 @@ class MainWindow(QMainWindow):
         )
         self.remote_navigation.openRequested.connect(self._navigate_remote_path)
         self.remote_navigation.path_bar.typed.connect(self._remote_path_typed)
+        self.remote_navigation.path_bar.left.connect(self._remote_path_left)
         self.remote_navigation.add_button(self.remote_load_button)
         places_tooltip = "Favourite and recent QRIScloud folders."
         self.remote_places_button = self._places_menu_button("right", places_tooltip)
@@ -2673,6 +2674,12 @@ class MainWindow(QMainWindow):
         self._sync_remote_collection_combo()
         self._refresh_remote_table(force=True)
 
+    def _remote_path_left(self) -> None:
+        """The path field was left without Enter: show the open folder again, unless Load was clicked."""
+        if self.remote_entries_path and not self.remote_load_button.underMouse():
+            self.remote_path_edit.setText(self.remote_entries_path)
+        self._sync_remote_collection_combo()
+
     def _note_recent(self, kind: str, path: str) -> None:
         if self._browsing_started:
             self._recent_folders[kind] = add_recent(self._recent_folders[kind], path, kind)
@@ -2690,9 +2697,10 @@ class MainWindow(QMainWindow):
         if side == "local":
             kind, current, open_folder = "local", self.local_folder_edit.text(), self._open_local_folder
         elif side == "right":
-            kind, current, open_folder = "remote", self.remote_path_edit.text(), self._navigate_remote_path
+            kind, current, open_folder = "remote", self.remote_entries_path or self.remote_path_edit.text(), self._navigate_remote_path
         else:
-            kind, current, open_folder = "remote", self.collection_pane.current_path(), self.collection_pane.navigate
+            pane = self.collection_pane
+            kind, current, open_folder = "remote", pane.entries_path or pane.current_path(), pane.navigate
         # During a transfer the QRIScloud panes stay on their folder, as Up does.
         browsing = side == "local" or (self.remote_up_button if side == "right" else self.collection_pane.up_button).isEnabled()
 

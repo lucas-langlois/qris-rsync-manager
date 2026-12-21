@@ -312,6 +312,13 @@ class RemoteMoveTree(QTreeWidget):
                 item.setSelected(False)
         self.filterChanged.emit(shown, total)
 
+    def clear(self) -> None:
+        # Qt takes minutes to clear a big tree that still has hidden rows.
+        if self.filter_text:
+            for row in range(self.topLevelItemCount()):
+                self.topLevelItem(row).setHidden(False)
+        super().clear()
+
     def is_filtered_out(self, item: QTreeWidgetItem) -> bool:
         """Whether a row, or the folder it sits in, is hidden by the filter."""
         while item is not None:

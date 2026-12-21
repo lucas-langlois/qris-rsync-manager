@@ -33,12 +33,13 @@ class FolderHistory:
     def can_go(self, step: int) -> bool:
         return 0 <= self._index + step < len(self._paths)
 
-    def go(self, step: int) -> str:
-        """Move back (-1) or forward (+1) and return that folder, or "" at either end."""
-        if not self.can_go(step):
-            return ""
-        self._index += step
-        return self._paths[self._index]
+    def peek(self, step: int) -> str:
+        """The folder one step back (-1) or forward (+1), or "" at either end."""
+        return self._paths[self._index + step] if self.can_go(step) else ""
+
+    def go(self, step: int) -> None:
+        if self.can_go(step):
+            self._index += step
 
     def clear(self) -> None:
         self._paths = []
