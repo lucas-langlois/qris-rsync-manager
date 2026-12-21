@@ -213,6 +213,20 @@ def build_remote_manifest_command(
     return [*build_remote_ssh_base(profile, ssh_path=ssh_path, batch_mode=batch_mode), remote_command]
 
 
+def build_archive_manifest_command(
+    profile: Profile, remote_path: str, ssh_path: str | None = None, batch_mode: bool = True
+) -> list[str]:
+    """Like the manifest, but only archives and their inventories. A folder that is not there yet has none."""
+    folder = shlex.quote(_clean_remote_path(remote_path))
+    remote_command = (
+        f"if [ -d {folder} ]; then cd {folder} && find . "
+        f"\\( -path ./.afm -o -name {RECEIPT_DIR_NAME} -o -name {COPY_PARTIAL_DIR} \\) -prune -o "
+        "-type f \\( -name '*.tar' -o -name '*.tar.inventory.txt' \\) "
+        "-printf '%P\\t%s\\t%T@\\t%b\\n'; fi"
+    )
+    return [*build_remote_ssh_base(profile, ssh_path=ssh_path, batch_mode=batch_mode), remote_command]
+
+
 def split_manifest_lines(text: str) -> list[str]:
     """Split on newlines only. ``str.splitlines`` also splits on a carriage
     return, which Mac "Icon\\r" files have at the end of their name."""

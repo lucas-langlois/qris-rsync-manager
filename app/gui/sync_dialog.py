@@ -673,6 +673,11 @@ class SynchronizeDialog(QDialog):
             result[direction] = (len(items), sum(item.transfer_bytes() for item in items))
         return result
 
+    def _nothing_ticked_text(self) -> str:
+        if self.plan.items and all(item.status in REPLACES_ARCHIVE for item in self.plan.items):
+            return "Nothing is ticked, so nothing will be sent."
+        return "Nothing ticked yet: tick the rows to copy."
+
     def _update_summary(self) -> None:
         totals = self.totals()
         up_count, up_bytes = totals[UPLOAD]
@@ -684,7 +689,7 @@ class SynchronizeDialog(QDialog):
             archives = sum(1 for item in self.plan.chosen(UPLOAD) if item.is_archive)
             extra = f", {archives:,} as archives" if archives else ""
             parts.append(f"Upload {up_count:,} item(s) ({format_bytes(up_bytes)}{extra})")
-        self.summary_label.setText("  ·  ".join(parts) if parts else "Nothing ticked yet: tick the rows to copy.")
+        self.summary_label.setText("  ·  ".join(parts) if parts else self._nothing_ticked_text())
         self.sync_button.setText(self._action_text(up_count, down_count))
         newer = [item for item in (*self.plan.chosen(UPLOAD), *self.plan.chosen(DOWNLOAD)) if item.replaces_newer]
         conflicts = sum(
@@ -696,6 +701,13 @@ class SynchronizeDialog(QDialog):
         if conflicts:
             warnings.append(f"⚠ {conflicts:,} ticked file(s) differ in size but have the same time.")
         replaced = self.replaced_archives()
+        undecided = sum(1 for item in self.plan.items if item.status in REPLACES_ARCHIVE and not item.checked)
+        if undecided:
+            warnings.append(
+                f"{undecided:,} packed folder(s) (? Check) differ from the archive on QRIScloud. Unticked: the archive "
+                "stays as it is. Ticked: it is replaced by only the files here. To add new files safely, put them in "
+                "a new folder."
+            )
         if replaced:
             warnings.append(
                 f"⚠ {len(replaced):,} ticked archive(s) on QRIScloud will be replaced by exactly the files now "

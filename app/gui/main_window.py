@@ -149,6 +149,7 @@ from app.gui.sync_dialog import SynchronizeDialog
 from app.core.bunya import BunyaJob, record_job
 from app.gui.recall_jobs import RecallJobsDialog
 from app.gui.tape_status import BunyaSubmitWorker, TapeStatusDialog, TapeStatusWorker
+from app.gui.archive_guard import ExistingArchivesWorker, replace_warning
 from app.gui.archive_extract import ArchiveExtractDialog, ArchiveExtractWorker, ArchiveInfoWorker
 from app.core.archive_extract import holds_extracted_files, is_archive_path
 from app.gui.collection_pane import (
@@ -4292,8 +4293,12 @@ class MainWindow(QMainWindow):
             after_finish=decide,
         )
 
-    def _build_sync_selection(self, mode: str | None = None) -> None:
-        """Compare the folders, then open Synchronise with *mode* (both ways, send or get) preset."""
+    def _build_sync_selection(
+        self, mode: str | None = None, local_folder: str | None = None, remote_path: str | None = None
+    ) -> None:
+        """Compare the open (or given) folders, then open Synchronise with *mode* (both ways, send or get) preset."""
+        local_folder = local_folder or self.local_folder_edit.text()
+        remote_path = remote_path or self.remote_path_edit.text()
         if mode is not None:
             self._sync_mode = mode
         profile = self.current_profile()
@@ -4303,7 +4308,7 @@ class MainWindow(QMainWindow):
             QMessageBox.information(self, "Operation running", "Wait for the current operation to finish.")
             return
         errors = self._profile_errors(profile, require_rsync=True)
-        errors.extend(validate_transfer_inputs(profile, self.local_folder_edit.text(), self.remote_path_edit.text()))
+        errors.extend(validate_transfer_inputs(profile, local_folder, remote_path))
         if errors:
             self._show_errors(errors)
             return
@@ -4318,8 +4323,8 @@ class MainWindow(QMainWindow):
         worker = SyncCompareWorker(
             profile,
             self.detected_ssh,
-            self.local_folder_edit.text(),
-            self.remote_path_edit.text(),
+            local_folder,
+            remote_path,
             passphrase,
         )
         thread = QThread(self)
@@ -4373,7 +4378,7 @@ class MainWindow(QMainWindow):
         if outcome in (SynchronizeDialog.RECOMPARE, SynchronizeDialog.RECOMPARE_SUGGESTED):
             self._sync_mode = dialog.mode()  # Compare again keeps the direction chosen in the window.
         if outcome == SynchronizeDialog.RECOMPARE:
-            self._build_sync_selection()
+            self._build_sync_selection(None, local_folder, remote_path)
         elif outcome == SynchronizeDialog.RECOMPARE_SUGGESTED and dialog.suggested_remote_path:
             self.remote_path_edit.setText(dialog.suggested_remote_path)
             self._refresh_remote_table()
@@ -5075,6 +5080,14 @@ class MainWindow(QMainWindow):
         def continue_upload(worker: object, code: int) -> None:
             if code != 0 or not isinstance(worker, UploadAnalysisWorker) or worker.result is None:
                 return
+            if dry_run or not worker.result.groups:
+                upload(worker.result)
+                return
+            name = Path(local_path).name if include_source_directory else ""
+            remote_root = f"{remote_path.rstrip('/')}/{windows_name_for_rsync(name)}" if name else remote_path
+            self._check_existing_archives(profile, worker.result, local_path, remote_root, upload)
+
+        def upload(archive_plan: UploadArchivePlan) -> None:
             self._start_resolved_rsync(
                 profile,
                 dry_run,
@@ -5088,12 +5101,49 @@ class MainWindow(QMainWindow):
                 remote_path,
                 None,
                 None,
-                scan=worker.result.scan,
-                archive_plan=worker.result,
+                scan=archive_plan.scan,
+                archive_plan=archive_plan,
                 include_source_directory=include_source_directory,
             )
 
         self._start_worker(UploadAnalysisWorker(local_path), "Analyse upload folder", after_finish=continue_upload)
+
+    def _check_existing_archives(
+        self, profile: Profile, archive_plan: UploadArchivePlan, local_path: str, remote_root: str, upload
+    ) -> None:
+        """Upload, unless that would replace an archive that differs: then offer the comparison instead."""
+        passphrase = self._get_session_passphrase(profile)
+        if passphrase is None:
+            return
+
+        def decide(worker, code: int) -> None:
+            if code == 130:
+                return
+            if worker.would_replace is None:
+                self._forget_passphrase_if_rejected(worker.problem)
+                self._show_errors(
+                    [f"Nothing was sent: the app could not check what is already on QRIScloud.\n\n{worker.problem}"]
+                )
+                return
+            if not worker.would_replace:
+                upload(archive_plan)
+                return
+            box = QMessageBox(self)
+            box.setIcon(QMessageBox.Warning)
+            box.setWindowTitle("Already packed on QRIScloud")
+            box.setText(replace_warning(Path(local_path).name, worker.would_replace))
+            compare = box.addButton("Compare first…", QMessageBox.AcceptRole)
+            box.addButton(QMessageBox.Cancel)
+            box.setDefaultButton(compare)
+            box.exec()
+            if box.clickedButton() is compare:
+                self._build_sync_selection(MODE_UPLOAD, local_path, remote_root)
+
+        self._start_worker(
+            ExistingArchivesWorker(profile, archive_plan, remote_root, self.detected_ssh, passphrase=passphrase),
+            "Check archives on QRIScloud",
+            after_finish=decide,
+        )
 
     def _ask_passphrase(self, profile: Profile) -> str | None:
         if not profile.ssh_key_path:
