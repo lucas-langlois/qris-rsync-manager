@@ -221,7 +221,8 @@ has focus:
 
 The path above each list is clickable: click any folder in it to go there, or
 click the empty space (or the pencil) to type. Folders that do not fit are
-under **…**.
+under **…**. A QRIScloud path you type is used only after Enter or **Load**;
+clicking elsewhere goes back to the open folder.
 
 **Places** in each pane holds your favourite folders (**Add this folder to
 favourites**), the last 10 folders you opened, and, for the local pane, common

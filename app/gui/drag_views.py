@@ -298,13 +298,14 @@ class RemoteMoveTree(QTreeWidget):
         """Hide the rows of the open folder that do not match, and drop them from the selection."""
         self.filter_text = text.strip()
         shown = total = 0
+        top = self.rootIndex()
         for row in range(self.topLevelItemCount()):
             item = self.topLevelItem(row)
             if item.data(0, PARENT_ROW_ROLE):
                 continue
             hidden = bool(self.filter_text) and not name_matches(item.text(0), self.filter_text)
-            if hidden != item.isHidden():
-                item.setHidden(hidden)
+            if hidden != self.isRowHidden(row, top):
+                self.setRowHidden(row, top, hidden)
             total += 1
             shown += not hidden
         for item in self.selectedItems():
@@ -313,10 +314,8 @@ class RemoteMoveTree(QTreeWidget):
         self.filterChanged.emit(shown, total)
 
     def clear(self) -> None:
-        # Qt takes minutes to clear a big tree that still has hidden rows.
-        if self.filter_text:
-            for row in range(self.topLevelItemCount()):
-                self.topLevelItem(row).setHidden(False)
+        # Qt's own clear() takes minutes on a big tree whose rows were ever hidden by the filter.
+        self.invisibleRootItem().takeChildren()
         super().clear()
 
     def is_filtered_out(self, item: QTreeWidgetItem) -> bool:

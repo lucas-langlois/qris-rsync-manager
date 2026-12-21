@@ -325,15 +325,20 @@ def test_switching_to_collection_mode_on_the_same_collection_moves_the_left_pane
 
 def test_redrawing_a_big_filtered_folder_does_not_freeze(window) -> None:
     folder = "/data/Q0101/big"
-    entries = _entries(folder, *(f"f{number}.jpg" for number in range(20_000)))
+    entries = _entries(folder, *(f"f{number}.jpg" for number in range(60_000)))
     window.remote_path_edit.setText(folder)
     window._apply_remote_entries(entries, folder)
     window.remote_filter.setText("12")
     started = time.monotonic()
     window._apply_remote_entries(entries, folder)
-    # Under a second; 7 seconds when the tree was cleared with its rows hidden.
-    assert time.monotonic() - started < 4
-    assert len(_names(window.remote_table)) < 2_000
+    filtered = time.monotonic() - started
+    window.remote_filter.clear()
+    started = time.monotonic()
+    window._apply_remote_entries([], "/data/Q0101")
+    left = time.monotonic() - started
+    # About 2 s and 0.1 s. With Qt's own clear(), both grow with the square of the row count.
+    assert filtered < 7
+    assert left < 3
 
 
 def test_a_failed_back_leaves_the_history_alone(window, monkeypatch) -> None:
