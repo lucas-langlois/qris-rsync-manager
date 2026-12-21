@@ -25,6 +25,7 @@ from app.gui.drag_views import (
     populate_remote_table,
     selected_remote_entries,
 )
+from app.gui.path_bar import FilterBox, NavigationRow
 from app.gui.remote_folder_loader import RemoteFolderLoader
 from app.gui.remote_browser_dialog import RemoteListWorker
 
@@ -93,6 +94,7 @@ class CollectionPane(QGroupBox):
     busyChanged = Signal(bool)
     selectionChanged = Signal()
     pathChanged = Signal()
+    folderOpened = Signal(str)
 
     def __init__(
         self,
@@ -148,29 +150,29 @@ class CollectionPane(QGroupBox):
         pick_row = QHBoxLayout()
         pick_row.addWidget(QLabel("Collection"))
         pick_row.addWidget(self.collection_combo, stretch=1)
-        path_row = QHBoxLayout()
-        path_row.addWidget(QLabel("Path"))
-        path_row.addWidget(self.path_edit, stretch=1)
-        path_row.addWidget(self.load_button)
+        self.navigation = NavigationRow(self.path_edit, "remote", self.up_button, self.refresh_button, self.table)
+        self.navigation.add_button(self.load_button)
+        self.filter_box = FilterBox(self.table)
         action_row = QHBoxLayout()
-        action_row.addWidget(self.up_button)
-        action_row.addWidget(self.refresh_button)
         action_row.addWidget(self.new_folder_button)
         action_row.addWidget(self.rename_button)
         action_row.addWidget(self.move_button)
         action_row.addWidget(self.delete_button)
-        action_row.addStretch()
+        action_row.addWidget(self.filter_box, stretch=1)
         layout.addLayout(pick_row)
-        layout.addLayout(path_row)
+        layout.addWidget(self.navigation)
         layout.addLayout(action_row)
         layout.addWidget(self.table, stretch=1)
+        layout.addWidget(self.filter_box.note)
         layout.addWidget(self.status_label)
 
         self.collection_combo.activated.connect(self._collection_picked)
         self.load_button.clicked.connect(lambda: self.refresh(force=True))
         self.refresh_button.clicked.connect(lambda: self.refresh(force=True))
         self.up_button.clicked.connect(self.go_up)
-        self.path_edit.returnPressed.connect(lambda: self.refresh(force=True))
+        self.navigation.openRequested.connect(self.navigate)
+        self.navigation.path_bar.typed.connect(self._path_typed)
+        self.navigation.path_bar.left.connect(self._path_left)
         self.path_edit.editingFinished.connect(self._path_edited)
         self.table.itemDoubleClicked.connect(self._double_clicked)
         self.table.itemSelectionChanged.connect(self.selectionChanged.emit)
@@ -210,6 +212,8 @@ class CollectionPane(QGroupBox):
         self.entries = []
         self.entries_path = ""
         self.table.clear()
+        self.filter_box.clear()
+        self.navigation.reset()
         self.status_label.setText("Choose a collection and click Load.")
 
     def invalidate(self, profile: Profile, path: str) -> None:
@@ -285,6 +289,17 @@ class CollectionPane(QGroupBox):
         self._path_edited()
         self.refresh()
 
+    def _path_typed(self, path: str) -> None:
+        self.path_edit.setText(path)
+        self._path_edited()
+        self.refresh(force=True)
+
+    def _path_left(self) -> None:
+        """The path field was left without Enter: show the open folder again, unless Load was clicked."""
+        if self.entries_path and not self.load_button.underMouse():
+            self.path_edit.setText(self.entries_path)
+        self._path_edited()
+
     def _path_edited(self) -> None:
         sync_collection_combo(self.collection_combo, self.current_path())
         self.pathChanged.emit()
@@ -353,11 +368,16 @@ class CollectionPane(QGroupBox):
             self.refresh(force=pending_force)
 
     def _apply(self, entries: list[RemoteEntry], path: str) -> None:
+        opened = path.rstrip("/") or "/"
+        if opened != self.entries_path:
+            self.filter_box.clear()  # It belonged to the previous folder.
         self.entries = list(entries)
-        self.entries_path = path.rstrip("/") or "/"
+        self.entries_path = opened
         self.table.current_remote_path = self.entries_path
         populate_remote_table(self.table, self.entries, self.entries_path)
+        self.navigation.opened(self.entries_path)
         self.selectionChanged.emit()
+        self.folderOpened.emit(self.entries_path)
 
     def _update_controls(self) -> None:
         enabled = not self._locked and self.list_thread is None

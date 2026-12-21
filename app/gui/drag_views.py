@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from PySide6.QtCore import QItemSelectionModel, QMimeData, Qt, Signal
+from PySide6.QtCore import QItemSelectionModel, QMimeData, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QDrag
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -15,6 +15,8 @@ from PySide6.QtWidgets import (
     QTreeWidgetItem,
     QTreeWidgetItemIterator,
 )
+
+from app.core.places import name_matches, natural_key
 
 
 LOCAL_MOVE_MIME = "application/x-qris-local-move"
@@ -63,11 +65,14 @@ def populate_remote_table(tree: "RemoteMoveTree", entries: list, current_path: s
         item.setFlags(Qt.ItemIsEnabled | Qt.ItemIsDropEnabled)
         item.setToolTip(0, f"Up to {parent}. Drop items here to move them up one level.")
         tree.addTopLevelItem(item)
-    tree.addTopLevelItems([tree.make_item(entry) for entry in entries])
+    tree.addTopLevelItems([tree.make_item(entry) for entry in tree.sorted_entries(entries)])
     tree._populated_path = current
+    tree._listed = list(entries)
     tree.current_remote_path = current
     if keep:
         tree.select_paths(keep)
+    if tree.filter_text:
+        tree.set_filter(tree.filter_text)
     tree.expanded_paths = reopen
     tree.reopen_children(None)
 
@@ -84,7 +89,7 @@ def selected_remote_entries(tree: "RemoteMoveTree", entries: list) -> list:
     while iterator.value() is not None:
         item = iterator.value()
         iterator += 1
-        if item.data(0, PARENT_ROW_ROLE):
+        if item.data(0, PARENT_ROW_ROLE) or tree.is_filtered_out(item):
             continue
         stored = item.data(0, ENTRY_ROLE)
         if stored is None:
@@ -96,6 +101,7 @@ def selected_remote_entries(tree: "RemoteMoveTree", entries: list) -> list:
 
 class LocalMoveTreeView(QTreeView):
     moveDropped = Signal(object, str)
+    filterChanged = Signal(int, int)  # Rows shown, rows in the folder.
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
@@ -104,12 +110,68 @@ class LocalMoveTreeView(QTreeView):
         self.setDragDropMode(QAbstractItemView.DragDrop)
         self.setDefaultDropAction(Qt.MoveAction)
         self.setDropIndicatorShown(True)
+        self.filter_text = ""
+        # Rows come and go one by one, so count them once they settle.
+        self._filter_timer = QTimer(self)
+        self._filter_timer.setSingleShot(True)
+        self._filter_timer.setInterval(100)
+        self._filter_timer.timeout.connect(self._announce_filter)
+
+    def setModel(self, model) -> None:
+        super().setModel(model)
+        # The model lists folders in the background, so rows arrive after the filter is set.
+        model.rowsInserted.connect(self._rows_added)
+        model.rowsRemoved.connect(lambda *_args: self._filter_timer.start())
+
+    def _rows_added(self, parent, first: int, last: int) -> None:
+        if self.filter_text and parent == self.rootIndex():
+            self._filter_rows(first, last)
+            self._filter_timer.start()
+
+    def set_filter(self, text: str) -> None:
+        """Hide the rows of the open folder that do not match, and drop them from the selection."""
+        self.filter_text = text.strip()
+        self._filter_rows(0, self.model().rowCount(self.rootIndex()) - 1)
+        self._announce_filter()
+
+    def _filter_rows(self, first: int, last: int) -> None:
+        root = self.rootIndex()
+        for row in range(first, last + 1):
+            name = str(self.model().index(row, 0, root).data() or "")
+            hidden = bool(self.filter_text) and not name_matches(name, self.filter_text)
+            if hidden != self.isRowHidden(row, root):
+                self.setRowHidden(row, root, hidden)
+        for index in self.selectionModel().selectedRows(0):
+            if self.is_filtered_out(index):
+                self.selectionModel().select(index, QItemSelectionModel.Deselect | QItemSelectionModel.Rows)
+
+    def _announce_filter(self) -> None:
+        self._filter_timer.stop()
+        root = self.rootIndex()
+        total = self.model().rowCount(root)
+        self.filterChanged.emit(sum(not self.isRowHidden(row, root) for row in range(total)), total)
+
+    def is_filtered_out(self, index) -> bool:
+        """Whether a row, or the folder it sits in, is hidden by the filter."""
+        while index.isValid() and index != self.rootIndex():
+            if self.isRowHidden(index.row(), index.parent()):
+                return True
+            index = index.parent()
+        return False
+
+    def selected_paths(self) -> list[str]:
+        """Selected paths, never one the filter hides: a file action must not reach what is not shown."""
+        return [
+            self.model().filePath(index)
+            for index in self.selectionModel().selectedRows(0)
+            if not self.is_filtered_out(index)
+        ]
 
     def startDrag(self, _supported_actions) -> None:
         model = self.model()
         if not isinstance(model, QFileSystemModel):
             return
-        paths = [model.filePath(index) for index in self.selectionModel().selectedRows(0)]
+        paths = self.selected_paths()
         if not paths:
             return
         mime = QMimeData()
@@ -168,6 +230,7 @@ class RemoteMoveTree(QTreeWidget):
 
     moveDropped = Signal(object, str)
     folderExpandRequested = Signal(str)
+    filterChanged = Signal(int, int)  # Rows shown, rows in the folder.
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
@@ -198,8 +261,70 @@ class RemoteMoveTree(QTreeWidget):
         self.setDragDropMode(QAbstractItemView.DragDrop)
         self.setDefaultDropAction(Qt.MoveAction)
         self.setDropIndicatorShown(True)
+        self.filter_text = ""
+        self._listed: list = []
+        self.sort_column = 0
+        self.sort_descending = False
+        header.setSectionsClickable(True)
+        header.setSortIndicatorShown(True)
+        header.setSortIndicator(0, Qt.AscendingOrder)
+        header.sectionClicked.connect(self._header_clicked)
         self.itemExpanded.connect(self._expanded)
         self.itemCollapsed.connect(self._collapsed)
+
+    # --- sorting and filtering --------------------------------------------------
+
+    def sorted_entries(self, entries: list) -> list:
+        """Entries in the order of the clicked column, folders always first."""
+        keys = {
+            1: lambda entry: entry.size,
+            2: lambda entry: entry.type_label,
+            3: lambda entry: entry.modified,
+        }
+        by_name_descending = self.sort_descending and self.sort_column not in keys
+        ordered = sorted(entries, key=lambda entry: natural_key(entry.name), reverse=by_name_descending)
+        if self.sort_column in keys:
+            ordered.sort(key=keys[self.sort_column], reverse=self.sort_descending)
+        return [entry for entry in ordered if entry.is_dir] + [entry for entry in ordered if not entry.is_dir]
+
+    def _header_clicked(self, column: int) -> None:
+        self.sort_descending = column == self.sort_column and not self.sort_descending
+        self.sort_column = column
+        self.header().setSortIndicator(column, Qt.DescendingOrder if self.sort_descending else Qt.AscendingOrder)
+        if self._populated_path is not None and self.topLevelItemCount():
+            populate_remote_table(self, self._listed, self._populated_path)
+
+    def set_filter(self, text: str) -> None:
+        """Hide the rows of the open folder that do not match, and drop them from the selection."""
+        self.filter_text = text.strip()
+        shown = total = 0
+        top = self.rootIndex()
+        for row in range(self.topLevelItemCount()):
+            item = self.topLevelItem(row)
+            if item.data(0, PARENT_ROW_ROLE):
+                continue
+            hidden = bool(self.filter_text) and not name_matches(item.text(0), self.filter_text)
+            if hidden != self.isRowHidden(row, top):
+                self.setRowHidden(row, top, hidden)
+            total += 1
+            shown += not hidden
+        for item in self.selectedItems():
+            if self.is_filtered_out(item):
+                item.setSelected(False)
+        self.filterChanged.emit(shown, total)
+
+    def clear(self) -> None:
+        # Qt's own clear() takes minutes on a big tree whose rows were ever hidden by the filter.
+        self.invisibleRootItem().takeChildren()
+        super().clear()
+
+    def is_filtered_out(self, item: QTreeWidgetItem) -> bool:
+        """Whether a row, or the folder it sits in, is hidden by the filter."""
+        while item is not None:
+            if item.isHidden():
+                return True
+            item = item.parent()
+        return False
 
     # --- items ------------------------------------------------------------------
 
@@ -261,7 +386,7 @@ class RemoteMoveTree(QTreeWidget):
             return
         item.setData(0, LOADED_ROLE, True)
         if entries:
-            item.addChildren([self.make_item(entry) for entry in entries])
+            item.addChildren([self.make_item(entry) for entry in self.sorted_entries(entries)])
         else:
             item.addChild(self._note_item("(empty folder)"))
         if keep:
@@ -296,7 +421,7 @@ class RemoteMoveTree(QTreeWidget):
         paths = [
             str(item.data(0, PATH_ROLE))
             for item in self.selectedItems()
-            if item.data(0, ENTRY_ROLE) and item.data(0, PATH_ROLE)
+            if item.data(0, ENTRY_ROLE) and item.data(0, PATH_ROLE) and not self.is_filtered_out(item)
         ]
         if not paths:
             return

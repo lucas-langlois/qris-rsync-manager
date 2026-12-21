@@ -208,6 +208,9 @@ has focus:
 | --- | --- | --- |
 | Open | Enter | Open the selected folder |
 | Up one level | Backspace | Go to the parent folder |
+| Back / Forward | Alt+Left / Alt+Right | Return to a folder you had open (mouse side buttons work too) |
+| Type a path | Ctrl+L | Type or paste a path; Enter opens it, Esc cancels |
+| Filter this folder | Ctrl+F | Show only matching names |
 | Refresh | F5 | Reload the folder listing |
 | New folder… | F7 | Create a folder in the current folder |
 | Rename… | F2 | Rename the selected item (name only) |
@@ -215,6 +218,23 @@ has focus:
 | Cut / Paste | Ctrl+X / Ctrl+V | Cut items, open another folder, paste to move them there |
 | Copy path | Ctrl+Shift+C | Copy the selected (or current) path to the clipboard |
 | Delete… | Del | Delete the selected items |
+
+The path above each list is clickable: click any folder in it to go there, or
+click the empty space (or the pencil) to type. Folders that do not fit are
+under **…**. A QRIScloud path you type is used only after Enter or **Load**;
+clicking elsewhere goes back to the open folder.
+
+**Places** in each pane holds your favourite folders (**Add this folder to
+favourites**), the last 10 folders you opened, and, for the local pane, common
+folders and drives. Favourites are shared by all profiles and saved in
+`%APPDATA%\QRISRsyncManager\places.json`. Opening one never changes the
+selected profile.
+
+**Filter this folder** takes part of a name or a pattern such as `*.jpg`.
+Items it hides are never selected, so Delete, Move and **Selected items**
+transfers cannot touch them. **Current folder** transfers and Synchronise still
+include everything in the folder. The filter clears when you open another
+folder. Click a column header to sort either pane.
 
 Other ways to move items:
 
@@ -385,7 +405,7 @@ operation log even if rsync has not started.
 
 ## Remote File Management
 
-The remote browser supports double-click navigation, **Up**, **Refresh**, and a
+The remote browser supports double-click navigation, **Back**, **Forward**, **Up**, **Refresh**, and a
 session-only cache that makes revisiting directories immediate. Its
 **Collection** dropdown lists your saved profiles by name (those that use the
 same username as the selected profile); picking one opens that collection in

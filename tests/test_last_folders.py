@@ -143,8 +143,8 @@ def test_places_menu_lists_common_folders_and_drives(monkeypatch, tmp_path) -> N
     menu.aboutToShow.emit()
     labels = [action.text() for action in menu.actions() if not action.isSeparator()]
 
-    assert labels[:4] == ["Home", "Desktop", "Documents", "Downloads"]
-    assert any(label.endswith(":\\") for label in labels[4:])
+    assert labels[:6] == ["Add this folder to favourites", "Recent folders", "Home", "Desktop", "Documents", "Downloads"]
+    assert any(label.endswith(":\\") for label in labels[6:])
     menu.aboutToShow.emit()  # Refilled, not appended.
     assert len([action for action in menu.actions() if not action.isSeparator()]) == len(labels)
 
