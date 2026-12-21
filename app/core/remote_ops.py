@@ -6,7 +6,7 @@ import shlex
 from .profiles import Profile
 from .receipts import RECEIPT_DIR_NAME
 from .remote_dirs import build_remote_ssh_base
-from .rsync_command import COLLECTION_COPY_RSYNC_OPTIONS
+from .rsync_command import COLLECTION_COPY_RSYNC_OPTIONS, COPY_PARTIAL_DIR
 
 
 def remote_child_path(parent_path: str, name: str) -> str:
@@ -88,7 +88,8 @@ def build_remote_copy_into_command(
     """Copy items to another folder of their collection, on the QRIScloud host.
 
     Refuses when a name is taken. ``resume`` carries on from a stopped copy: it
-    fills in what is missing. A file has its real name only once it is whole
+    fills in what is missing. Use it only when that copy got past the check, or it
+    would merge into a folder that was already there. A file has its real name only once it is whole
     (--partial-dir), so --ignore-existing never skips half a file.
     New folders pass on the collection's group (Dg+s). Asking rsync to keep the
     group (-g) fails instead: this storage refuses chgrp on some folders.
@@ -98,7 +99,7 @@ def build_remote_copy_into_command(
         "rsync",
         *(option for option in COLLECTION_COPY_RSYNC_OPTIONS if option != "--partial"),
         "--chmod=Dg+s",
-        "--partial-dir=.qris-partial",
+        f"--partial-dir={COPY_PARTIAL_DIR}",
         "--ignore-existing",
         "--itemize-changes",
         f"--exclude={RECEIPT_DIR_NAME}/",

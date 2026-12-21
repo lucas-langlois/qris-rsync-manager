@@ -3759,11 +3759,15 @@ class MainWindow(QMainWindow):
         self.transfer_status_label.setText(f"{len(items):,} item(s) copied — open a folder in either pane and paste.")
 
     def _paste_target(self, pane: str) -> str:
-        """The selected folder, or the open one."""
+        """The selected folder, or the open one. A folder just copied is still selected: not into itself."""
+        copied = self._copied[1] if self._copied and self._copied[0] == pane else []
         if pane == "local":
-            return str(self._local_paste_target())
+            target = self._local_paste_target()
+            return self.local_folder_edit.text() if target in copied else str(target)
         current, _loaded, _entries, selected = self._remote_pane_state(pane)
-        return selected[0].path if len(selected) == 1 and selected[0].is_dir else current
+        if len(selected) != 1 or not selected[0].is_dir or selected[0].path in {entry.path for entry in copied}:
+            return current
+        return selected[0].path
 
     def _can_paste(self, pane: str) -> bool:
         return self._copied is not None or self._has_cut_items(pane)
@@ -3875,6 +3879,15 @@ class MainWindow(QMainWindow):
             if side == "left":
                 self.collection_pane.refresh(force=True)
 
+        began = False
+        recent = ""
+
+        def note_start(text: str) -> None:
+            # rsync's first line: the check for taken names has passed. It can arrive in pieces.
+            nonlocal began, recent
+            recent = (recent + text)[-200:]
+            began = began or "sending incremental file list" in recent
+
         def start(resume: bool = False) -> None:
             def command_factory(attempt_profile: Profile) -> list[str]:
                 return build_remote_copy_into_command(
@@ -3887,19 +3900,21 @@ class MainWindow(QMainWindow):
                     resume=resume,
                 )
 
+            worker = FallbackCommandWorker(
+                profile,
+                command_factory,
+                f"remote_copy_{profile.name}",
+                passphrase=passphrase,
+                ssh_path=self.detected_ssh,
+            )
+            worker.output.connect(note_start)
             self._start_worker(
-                FallbackCommandWorker(
-                    profile,
-                    command_factory,
-                    f"remote_copy_{profile.name}",
-                    passphrase=passphrase,
-                    ssh_path=self.detected_ssh,
-                ),
+                worker,
                 "Copy on QRIScloud",
                 refresh_remote=side == "right",
                 cleanup=after,
                 show_result=True,
-                run_again=lambda: start(resume=True),
+                run_again=lambda: start(resume=began),
             )
 
         start()

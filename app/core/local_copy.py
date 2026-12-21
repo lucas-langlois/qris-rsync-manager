@@ -23,14 +23,16 @@ def plan_local_copies(source_paths: list[str | Path], destination_directory: str
     destination_dir = Path(destination_directory).expanduser().absolute()
     if not destination_dir.is_dir():
         raise ValueError(f"The destination folder was not found: {destination_dir}")
+    # Real paths: a mapped drive and its network path, or a junction, are one folder.
+    real_destination = _real(destination_dir)
     copies: list[tuple[Path, Path]] = []
     names: set[str] = set()
     for source in _deduplicate_sources(source_paths):
         if not source.exists():
             raise ValueError(f"This item no longer exists: {source}")
-        if destination_dir == source or destination_dir.is_relative_to(source):
+        if real_destination.is_relative_to(_real(source)):
             raise ValueError("A folder cannot be copied into itself or one of its subfolders.")
-        if source.parent == destination_dir:
+        if _real(source.parent) == real_destination:
             raise ValueError(f"{source.name} is already in this folder. Open another folder to paste a copy there.")
         destination = destination_dir / source.name
         if source.name.casefold() in names:
@@ -42,6 +44,10 @@ def plan_local_copies(source_paths: list[str | Path], destination_directory: str
     if not copies:
         raise ValueError("Select one or more items to copy.")
     return copies
+
+
+def _real(path: Path) -> Path:
+    return Path(os.path.realpath(path))
 
 
 def copy_local_paths(
@@ -59,6 +65,8 @@ def copy_local_paths(
     copied = skipped = 0
     pending = [(str(source), str(destination)) for source, destination in reversed(copies)]
     folders: list[tuple[str, str]] = []
+    tops = {str(destination) for _source, destination in copies}
+    created: set[tuple[int, int]] = set()  # Never copied themselves, whatever path leads to them.
     while pending:
         if is_cancelled():
             raise CopyCancelled
@@ -69,9 +77,16 @@ def copy_local_paths(
                 report(f"Left out, it is a link: {source}\n")
                 skipped += 1
             elif os.path.isdir(source):
+                if info.st_ino and (info.st_dev, info.st_ino) in created:
+                    report(f"Left out, it is the copy itself: {source}\n")
+                    skipped += 1
+                    continue
                 names = sorted(os.listdir(source), reverse=True)
                 if not (resume and os.path.isdir(destination)):
                     os.mkdir(destination)
+                if destination in tops:
+                    made = os.lstat(destination)
+                    created.add((made.st_dev, made.st_ino))
                 folders.append((source, destination))
                 pending.extend((os.path.join(source, name), os.path.join(destination, name)) for name in names)
             elif not (resume and os.path.lexists(destination)):

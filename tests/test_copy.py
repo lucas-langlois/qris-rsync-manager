@@ -58,6 +58,28 @@ def test_local_copy_refuses_to_replace_or_nest(tmp_path) -> None:
         plan_local_copies([source], target)
 
 
+def test_local_copy_sees_through_another_path_to_the_same_folder(tmp_path) -> None:
+    source, _target = _tree(tmp_path)
+    alias = tmp_path / "alias"
+    if os.name == "nt":
+        import _winapi
+
+        _winapi.CreateJunction(str(source), str(alias))
+    else:
+        alias.symlink_to(source)
+
+    with pytest.raises(ValueError, match="into itself"):
+        plan_local_copies([source], alias / "raw")
+    with pytest.raises(ValueError, match="already in this folder"):
+        plan_local_copies([source / "notes.txt"], alias)
+    # Second guard: even a copy planned that way must not copy its own output.
+    said: list[str] = []
+    copied, skipped = copy_local_paths([(source, alias / "raw" / source.name)], report=said.append)
+    assert (copied, skipped) == (2, 1)
+    assert "the copy itself" in "".join(said)
+    assert not (source / "raw" / source.name / "raw" / source.name).exists()
+
+
 def test_local_copy_never_replaces_a_file_that_appears_meanwhile(tmp_path) -> None:
     source, target = _tree(tmp_path)
     copies = plan_local_copies([source / "notes.txt"], target)
@@ -159,9 +181,27 @@ def test_copy_and_paste_inside_a_collection(monkeypatch, tmp_path) -> None:
     assert label == "Copy on QRIScloud" and kwargs["refresh_remote"]
     assert command.endswith("-- /data/Q9560/a.txt /data/Q9560/archive/")
     assert "Nothing is replaced" in asked[0] and "quota" in asked[0]
+    # Until rsync has started, Run again must check for taken names once more.
+    worker.output.emit("Checking hosts\n")
     kwargs["run_again"]()
-    assert started[1][0].command_factory(window.current_profile())[-1].startswith("rsync ")
+    assert started[1][0].command_factory(window.current_profile())[-1].startswith("if [ -e ")
+    for piece in ("s", "ending incremental fi", "le list\n", "a.txt\n"):  # As it can arrive.
+        started[1][0].output.emit(piece)
+    started[1][2]["run_again"]()
+    assert started[2][0].command_factory(window.current_profile())[-1].startswith("rsync ")
     assert window._can_paste("right")  # A copy can be pasted more than once.
+    window.close()
+
+
+def test_paste_right_after_copying_a_folder_aims_at_the_open_folder(monkeypatch, tmp_path) -> None:
+    window, started, errors = _file_action_window(monkeypatch, tmp_path)
+    _select_by_name(window.remote_table, "archive")
+    window._copy_items("right")
+
+    window._paste_items("right")
+
+    assert not started
+    assert "already in that remote folder" in errors[0][0]
     window.close()
 
 
