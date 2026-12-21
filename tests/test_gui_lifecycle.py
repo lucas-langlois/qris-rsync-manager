@@ -1101,7 +1101,8 @@ def test_shortcuts_are_bound_to_the_list_not_the_path_field(monkeypatch, tmp_pat
         "Del": "Delete…",
         "Backspace": "Up one level",
         "Ctrl+X": "Cut",
-        "Ctrl+V": "Paste (move here)",
+        "Ctrl+C": "Copy",
+        "Ctrl+V": "Paste here",
     }
     for key, label in expected.items():
         assert labels[key] == label
@@ -1206,7 +1207,8 @@ def test_context_menu_runs_and_enables_actions_for_the_selection(monkeypatch, tm
 
     on_item, on_empty = seen
     assert on_item["Rename…"] and on_item["Delete…"] and on_item["Cut"] and on_item["Move to…"]
-    assert not on_item["Paste (move here)"]
+    assert on_item["Copy"] and on_item["Copy to…"] and not on_empty["Copy"] and not on_empty["Copy to…"]
+    assert not on_item["Paste here"]
     assert not on_empty["Delete…"] and not on_empty["Cut"] and not on_empty["Move to…"]
     assert on_empty["New folder…"] and on_empty["Refresh"]
     # Shortcuts stay live after the menu closes; they re-check state when pressed.
@@ -1821,4 +1823,26 @@ def test_run_again_repeats_the_upload_with_a_fresh_receipt(monkeypatch, tmp_path
     assert second.command_factory(window.current_profile()) == first.command_factory(window.current_profile())
     assert second.receipt_plan is not first.receipt_plan
     assert second.receipt_plan.local_root == first.receipt_plan.local_root
+    window.close()
+
+
+def test_deleting_from_qriscloud_says_what_is_lost_and_needs_the_exact_word(monkeypatch, tmp_path) -> None:
+    window, started, _errors = _file_action_window(monkeypatch, tmp_path)
+    questions: list[str] = []
+    answers = iter([("", True), ("delete", True), ("DELETE", False), ("DELETE", True)])
+
+    def ask(_parent, _title, question, *_args, **_kwargs):
+        questions.append(question)
+        return next(answers)
+
+    monkeypatch.setattr(QInputDialog, "getText", ask)
+    window.remote_table.selectAll()
+    for _attempt in range(3):
+        window._remote_delete_selected("right")
+        assert not started
+    window._remote_delete_selected("right")
+    assert len(started) == 1
+    assert "1 folder(s) and everything inside and 1 file(s)" in questions[0]
+    assert "/data/Q9560/archive/  (whole folder)" in questions[0]
+    assert "cannot be undone" in questions[0]
     window.close()

@@ -30,6 +30,7 @@ from .paths import (
 from .profiles import Profile
 from .receipts import RECEIPT_DIR_NAME
 from .remote_dirs import build_remote_ssh_base, is_on_tape
+from .rsync_command import COPY_PARTIAL_DIR
 
 
 MTIME_TOLERANCE_SECONDS = 2.0
@@ -205,7 +206,7 @@ def build_remote_manifest_command(
     # collection root (it would make find fail) and the app's own receipts.
     remote_command = (
         f"cd {shlex.quote(clean_path)} && find . "
-        f"\\( -path ./.afm -o -name {RECEIPT_DIR_NAME} \\) -prune -o "
+        f"\\( -path ./.afm -o -name {RECEIPT_DIR_NAME} -o -name {COPY_PARTIAL_DIR} \\) -prune -o "
         # %b (allocated blocks) shows which files are on tape, without reading them.
         "-type f -printf '%P\\t%s\\t%T@\\t%b\\n'"
     )

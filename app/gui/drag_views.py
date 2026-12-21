@@ -30,6 +30,18 @@ ENTRY_ROLE = Qt.UserRole + 3
 LOADED_ROLE = Qt.UserRole + 4
 
 
+def dropped_paths(event) -> list[str]:
+    """The paths a drag carries: from one of the panes, or files from File Explorer."""
+    mime = event.mimeData()
+    for name in (LOCAL_MOVE_MIME, REMOTE_MOVE_MIME):
+        if mime.hasFormat(name):
+            try:
+                return [str(path) for path in json.loads(bytes(mime.data(name)).decode("utf-8"))]
+            except (UnicodeDecodeError, json.JSONDecodeError):
+                return []
+    return [url.toLocalFile() for url in mime.urls() if url.isLocalFile()]
+
+
 def populate_remote_table(tree: "RemoteMoveTree", entries: list, current_path: str) -> None:
     """Fill a remote folder tree, with a WinSCP-style ".." row first.
 
@@ -101,6 +113,7 @@ def selected_remote_entries(tree: "RemoteMoveTree", entries: list) -> list:
 
 class LocalMoveTreeView(QTreeView):
     moveDropped = Signal(object, str)
+    transferDropped = Signal(object, object, str)  # Dragged from (None: File Explorer), paths, folder.
     filterChanged = Signal(int, int)  # Rows shown, rows in the folder.
 
     def __init__(self, parent=None) -> None:
@@ -111,6 +124,8 @@ class LocalMoveTreeView(QTreeView):
         self.setDefaultDropAction(Qt.MoveAction)
         self.setDropIndicatorShown(True)
         self.filter_text = ""
+        # Set by the window: whether a drag from elsewhere may start a transfer here.
+        self.takes_from = lambda _event: False
         # Rows come and go one by one, so count them once they settle.
         self._filter_timer = QTimer(self)
         self._filter_timer.setSingleShot(True)
@@ -178,32 +193,43 @@ class LocalMoveTreeView(QTreeView):
         mime.setData(LOCAL_MOVE_MIME, json.dumps(paths).encode("utf-8"))
         drag = QDrag(self)
         drag.setMimeData(mime)
-        drag.exec(Qt.MoveAction, Qt.MoveAction)
+        drag.exec(Qt.MoveAction | Qt.CopyAction, Qt.MoveAction)
 
     def dragEnterEvent(self, event) -> None:
         if event.source() is self and event.mimeData().hasFormat(LOCAL_MOVE_MIME):
             event.acceptProposedAction()
+        elif self.takes_from(event):
+            event.setDropAction(Qt.CopyAction)
+            event.accept()
         else:
             event.ignore()
 
     def dragMoveEvent(self, event) -> None:
-        if event.source() is self and self._target_folder(event.position().toPoint()):
+        target = self._target_folder(event.position().toPoint())
+        if event.source() is self and target:
             event.acceptProposedAction()
+        elif target and self.takes_from(event):
+            event.setDropAction(Qt.CopyAction)
+            event.accept()
         else:
             event.ignore()
 
     def dropEvent(self, event) -> None:
         target = self._target_folder(event.position().toPoint())
-        if event.source() is not self or not target:
+        paths = dropped_paths(event)
+        if not target or not paths:
             event.ignore()
-            return
-        try:
-            paths = json.loads(bytes(event.mimeData().data(LOCAL_MOVE_MIME)).decode("utf-8"))
-        except (UnicodeDecodeError, json.JSONDecodeError):
+        elif event.source() is self:
+            self.moveDropped.emit(paths, target)
+            event.acceptProposedAction()
+        elif self.takes_from(event):
+            event.setDropAction(Qt.CopyAction)
+            event.accept()
+            # Later, so the question it opens does not hold up the program dragged from.
+            source = event.source()
+            QTimer.singleShot(0, lambda: self.transferDropped.emit(source, paths, target))
+        else:
             event.ignore()
-            return
-        self.moveDropped.emit(paths, target)
-        event.acceptProposedAction()
 
     def _target_folder(self, position) -> str:
         model = self.model()
@@ -229,6 +255,7 @@ class RemoteMoveTree(QTreeWidget):
     """
 
     moveDropped = Signal(object, str)
+    transferDropped = Signal(object, object, str)  # Dragged from (None: File Explorer), paths, folder.
     folderExpandRequested = Signal(str)
     filterChanged = Signal(int, int)  # Rows shown, rows in the folder.
 
@@ -262,6 +289,8 @@ class RemoteMoveTree(QTreeWidget):
         self.setDefaultDropAction(Qt.MoveAction)
         self.setDropIndicatorShown(True)
         self.filter_text = ""
+        # Set by the window: whether a drag from elsewhere may start a transfer here.
+        self.takes_from = lambda _event: False
         self._listed: list = []
         self.sort_column = 0
         self.sort_descending = False
@@ -429,32 +458,43 @@ class RemoteMoveTree(QTreeWidget):
         mime.setData(REMOTE_MOVE_MIME, json.dumps(paths).encode("utf-8"))
         drag = QDrag(self)
         drag.setMimeData(mime)
-        drag.exec(Qt.MoveAction, Qt.MoveAction)
+        drag.exec(Qt.MoveAction | Qt.CopyAction, Qt.MoveAction)
 
     def dragEnterEvent(self, event) -> None:
         if event.source() is self and event.mimeData().hasFormat(REMOTE_MOVE_MIME):
             event.acceptProposedAction()
+        elif self.takes_from(event):
+            event.setDropAction(Qt.CopyAction)
+            event.accept()
         else:
             event.ignore()
 
     def dragMoveEvent(self, event) -> None:
-        if event.source() is self and self._target_folder(event.position().toPoint()):
+        target = self._target_folder(event.position().toPoint())
+        if event.source() is self and target:
             event.acceptProposedAction()
+        elif target and self.takes_from(event):
+            event.setDropAction(Qt.CopyAction)
+            event.accept()
         else:
             event.ignore()
 
     def dropEvent(self, event) -> None:
         target = self._target_folder(event.position().toPoint())
-        if event.source() is not self or not target:
+        paths = dropped_paths(event)
+        if not target or not paths:
             event.ignore()
-            return
-        try:
-            paths = json.loads(bytes(event.mimeData().data(REMOTE_MOVE_MIME)).decode("utf-8"))
-        except (UnicodeDecodeError, json.JSONDecodeError):
+        elif event.source() is self:
+            self.moveDropped.emit(paths, target)
+            event.acceptProposedAction()
+        elif self.takes_from(event):
+            event.setDropAction(Qt.CopyAction)
+            event.accept()
+            # Later, so the question it opens does not hold up the program dragged from.
+            source = event.source()
+            QTimer.singleShot(0, lambda: self.transferDropped.emit(source, paths, target))
+        else:
             event.ignore()
-            return
-        self.moveDropped.emit(paths, target)
-        event.acceptProposedAction()
 
     def _target_folder(self, position) -> str:
         item = self.itemAt(position)

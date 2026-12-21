@@ -167,6 +167,7 @@ def build_rsync_command(
     # Receipts are written into synced folders by the app itself; never sync
     # them as ordinary data, or they would be re-sent and listed as transfers.
     command.append(f"--exclude={RECEIPT_DIR_NAME}/")
+    command.append(f"--exclude={COPY_PARTIAL_DIR}/")
     if direction == "upload":
         # File-server system folders are unreadable and never research data.
         command.extend(f"--exclude={name}/" for name in WINDOWS_SYSTEM_FOLDER_NAMES)
@@ -218,6 +219,10 @@ COLLECTION_ROOT_PREFIXES = frozenset({"data", "QRISdata", "RDS"})
 
 # QRIScloud storage metadata found in each collection root; not user data.
 QRISCLOUD_SYSTEM_DIR = ".afm"
+
+# Where a copy inside a collection keeps a file until it is whole. A stopped
+# copy can leave one behind, so it is never listed or transferred as data.
+COPY_PARTIAL_DIR = ".qris-partial"
 
 
 def collection_of_remote_path(remote_path: str) -> str:

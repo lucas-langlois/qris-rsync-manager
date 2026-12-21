@@ -286,3 +286,10 @@ def test_profile_problems_at_start_open_the_details(monkeypatch, tmp_path) -> No
     assert not window.log_output.isHidden()
     assert "Profile settings:" in window.log_output.toPlainText()
     window.close()
+
+
+def test_a_taken_name_says_that_nothing_was_changed() -> None:
+    summary = summarize_result("Copy on QRIScloud", 73, "")
+    assert "already has an item with this name" in summary.headline
+    assert "Nothing was changed" in summary.advice
+    assert summary.next_step is NextStep.NONE
