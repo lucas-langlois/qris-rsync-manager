@@ -609,9 +609,13 @@ imagery), send it, check the result line, then delete it on this computer.
 Later comparisons list its archives as kept only on QRIScloud and never
 download them unless you tick them. Do not put new files back into a folder
 with the same name: use a new folder name, or the next **Send** offers to
-replace the archive. **Upload folder** does not compare first and replaces
-archives without asking; use **Send** for folders already archived on
-QRIScloud.
+replace the archive.
+
+**Uploading a folder that is already packed on QRIScloud.** **Upload folder**,
+and dragging or pasting a folder, first check QRIScloud. If the packed copy
+there differs from your folder, nothing is sent. The app says which folders are
+affected and offers **Compare first…**, which opens the Synchronise window for
+that folder so you can choose what to send.
 
 **Getting files back from an archive.** Right-click a `.tar` in the QRIScloud
 pane and choose **Get files from this archive…** (or double-click it). The app
