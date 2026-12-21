@@ -68,6 +68,8 @@ UPLOAD_ACCESS_OPTIONS = [
     "--no-o",
     "--no-g",
     "--chmod=ug+rwX",
+    # Only a folder's owner may set its date, so in a colleague's folder this would end with code 23.
+    "--omit-dir-times",
     "--rsync-path=umask 0002 && rsync",
 ]
 

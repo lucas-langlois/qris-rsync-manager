@@ -749,6 +749,7 @@ Important QRIScloud choices:
 - Uploads give new files and folders the collection's group and let the group change them, so
   colleagues with write access to the collection can edit or delete them. Items already on
   QRIScloud keep their permissions, and new items take the group of the folder they are put in.
+  Files keep their dates; uploaded folders show the date of the upload.
 - `--delete` is not implemented.
 - Mirror/delete mode is intentionally absent.
 - `--append-verify` is not used with `-W` because rsync rejects that flag combination.
