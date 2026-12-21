@@ -4,7 +4,9 @@ import posixpath
 import shlex
 
 from .profiles import Profile
+from .receipts import RECEIPT_DIR_NAME
 from .remote_dirs import build_remote_ssh_base
+from .rsync_command import COLLECTION_COPY_RSYNC_OPTIONS
 
 
 def remote_child_path(parent_path: str, name: str) -> str:
@@ -51,14 +53,8 @@ def build_remote_move_command(
     return [*build_remote_ssh_base(profile, ssh_path=ssh_path, batch_mode=batch_mode), remote_command]
 
 
-def build_remote_move_into_command(
-    profile: Profile,
-    source_paths: list[str],
-    destination_directory: str,
-    collection_root: str,
-    ssh_path: str | None = None,
-    batch_mode: bool = True,
-) -> list[str]:
+def _plan_into(source_paths: list[str], destination_directory: str, collection_root: str) -> list[tuple[str, str]]:
+    """Where each item lands in the destination folder, or ValueError when a move or copy is not allowed."""
     root = clean_remote_path(collection_root)
     destination_dir = clean_remote_path(destination_directory)
     sources = [clean_remote_path(path) for path in source_paths]
@@ -71,14 +67,64 @@ def build_remote_move_into_command(
         if source == root or not _is_within_remote_root(source, root):
             raise ValueError("Remote source must stay inside the active collection and cannot be its root.")
         if destination_dir == source or destination_dir.startswith(source.rstrip("/") + "/"):
-            raise ValueError("A remote folder cannot be moved into itself or one of its subfolders.")
+            raise ValueError("A remote folder cannot be put into itself or one of its subfolders.")
         destinations.append(posixpath.join(destination_dir, posixpath.basename(source)))
     if len(set(destinations)) != len(destinations):
         raise ValueError("Selected remote items would have duplicate destination names.")
-    unchanged = [source for source, destination in zip(sources, destinations) if source == destination]
-    if unchanged:
+    if any(source == destination for source, destination in zip(sources, destinations)):
         raise ValueError("One or more selected items are already in that remote folder.")
+    return list(zip(sources, destinations))
 
+
+def build_remote_copy_into_command(
+    profile: Profile,
+    source_paths: list[str],
+    destination_directory: str,
+    collection_root: str,
+    ssh_path: str | None = None,
+    batch_mode: bool = True,
+    resume: bool = False,
+) -> list[str]:
+    """Copy items to another folder of their collection, on the QRIScloud host.
+
+    Refuses when a name is taken. ``resume`` carries on from a stopped copy: it
+    fills in what is missing. A file has its real name only once it is whole
+    (--partial-dir), so --ignore-existing never skips half a file.
+    New folders pass on the collection's group (Dg+s). Asking rsync to keep the
+    group (-g) fails instead: this storage refuses chgrp on some folders.
+    """
+    planned = _plan_into(source_paths, destination_directory, collection_root)
+    arguments = [
+        "rsync",
+        *(option for option in COLLECTION_COPY_RSYNC_OPTIONS if option != "--partial"),
+        "--chmod=Dg+s",
+        "--partial-dir=.qris-partial",
+        "--ignore-existing",
+        "--itemize-changes",
+        f"--exclude={RECEIPT_DIR_NAME}/",
+        "--",
+        *(source for source, _destination in planned),
+        clean_remote_path(destination_directory).rstrip("/") + "/",
+    ]
+    remote_command = shlex.join(arguments)
+    if not resume:
+        taken = " || ".join(f"[ -e {shlex.quote(path)} ] || [ -L {shlex.quote(path)} ]" for _source, path in planned)
+        message = shlex.quote("Nothing was copied: one or more of these names already exist in the destination folder.")
+        remote_command = f"if {taken}; then echo {message} >&2; exit 73; fi; {remote_command}"
+    return [*build_remote_ssh_base(profile, ssh_path=ssh_path, batch_mode=batch_mode), remote_command]
+
+
+def build_remote_move_into_command(
+    profile: Profile,
+    source_paths: list[str],
+    destination_directory: str,
+    collection_root: str,
+    ssh_path: str | None = None,
+    batch_mode: bool = True,
+) -> list[str]:
+    planned = _plan_into(source_paths, destination_directory, collection_root)
+    sources = [source for source, _destination in planned]
+    destinations = [destination for _source, destination in planned]
     checks = " || ".join(f"[ -e {shlex.quote(path)} ]" for path in destinations)
     message = shlex.quote("One or more remote destinations already exist.")
     moves = "; ".join(

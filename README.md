@@ -31,8 +31,9 @@ On first launch, Windows may show a security warning because this is not yet a c
 - Fast repeat navigation with a bounded, session-only remote directory cache
 - Current-folder or multi-item selection for uploads, downloads, and comparisons
 - WinSCP-style file management in every pane: right-click menus, F2/F5/F6/F7/Del/Backspace keys,
-  a `..` row, Cut/Paste moves, and a Move to… folder picker
-- Confirmed drag-and-drop moves within the local pane or within the displayed remote collection
+  a `..` row, Cut/Paste moves, Copy/Paste, and Move to… and Copy to… folder pickers
+- Drag and drop: within a pane it moves items, between panes (or from File Explorer) it uploads,
+  downloads or copies them, always after a confirmation
 - Create folders, rename, move, and safely remove selected items in any pane
 - Local deletion uses the Windows Recycle Bin; remote deletion requires typed confirmation
 - QRIScloud connection profiles
@@ -215,7 +216,9 @@ has focus:
 | New folder… | F7 | Create a folder in the current folder |
 | Rename… | F2 | Rename the selected item (name only) |
 | Move to… | F6 | Pick a destination folder for the selected items |
-| Cut / Paste | Ctrl+X / Ctrl+V | Cut items, open another folder, paste to move them there |
+| Cut, then Paste here | Ctrl+X, Ctrl+V | Cut items, open another folder of the same pane, paste to move them there |
+| Copy, then Paste here | Ctrl+C, Ctrl+V | Copy items, open another folder in either pane, paste a copy there |
+| Copy to… | | Pick a destination folder for a copy of the selected items |
 | Copy path | Ctrl+Shift+C | Copy the selected (or current) path to the clipboard |
 | Delete… | Del | Delete the selected items |
 
@@ -243,17 +246,26 @@ Other ways to move items:
 - Paste goes into the selected folder, or into the current folder when no
   single folder is selected.
 
-Every move shows the exact source and destination and asks for confirmation.
-Existing items are never overwritten.
+Every move or copy inside a pane shows the exact source and destination and
+asks for confirmation. Existing items are never overwritten.
 
-Everything stays inside one pane:
+A copy inside a QRIScloud pane runs on the QRIScloud server, so the data does
+not pass through this PC. It uses more of the collection's quota, and files on
+tape are recalled first, which can take hours.
 
-- Dragging between panes does nothing, and you can only paste in the pane you
-  cut from. Uploads, downloads and collection copies are always explicit
-  button actions.
-- QRIScloud moves stay inside the collection the items come from.
+**Dragging to the other pane, or Copy then Paste there, is a transfer.** It
+uploads, downloads or copies between collections, exactly like the transfer
+buttons, and asks before anything is sent. As with the buttons, a file with the
+same name at the destination may be updated. You can also drag from File
+Explorer onto the QRIScloud pane. Take one folder at a time, or any number of
+files; for a whole project use **Send** or **Get**.
+
+Good to know:
+
+- Cut items can only be pasted in the pane you cut from.
+- QRIScloud moves, and copies within a pane, stay inside the collection the items come from.
 - Local Move to… and Paste can reach any folder on the same drive. Dragging
-  stays within the displayed local folder.
+  a move stays within the displayed local folder.
 - Keyboard shortcuts follow the buttons, so they do nothing while an operation
   is running.
 
@@ -415,8 +427,8 @@ always requests a new listing from QRIScloud.
 You can create folders, rename, move, and delete selected remote items (see
 **Organising Files and Folders**). Remote moves are constrained to the
 collection being displayed and require confirmation. Remote deletion requires typing `DELETE`; collection roots and
-unsafe paths are protected. Drag and drop moves items only within the same pane.
-It never starts an upload or download.
+unsafe paths are protected. Dragging within a pane moves items; dragging to the
+other pane starts a transfer after you confirm it.
 
 Local deletion moves explicitly selected files or folders to the Windows
 Recycle Bin.
@@ -431,7 +443,7 @@ profile name from its **Collection** dropdown, or type any path, then click
 collections quickly. Profiles only fill these lists; picking a collection does
 not change the selected profile. The two panes must show different collections:
 the collection open in one pane is greyed out in the other pane's dropdown, and
-a copy within a single collection is refused (use **Move to…** or Cut/Paste for that).
+a copy within a single collection is refused (use **Copy to…** or **Move to…** for that).
 
 The transfer buttons become **Compare/Copy left → right** and
 **Compare/Copy right → left**. With **Current folder**, the source pane's

@@ -253,7 +253,7 @@ The app tries the other direct host if the first one fails. It records a new ser
 
 ### Controls to leave alone during this practice
 
-The current app also has **New folder**, **Rename**, **Move to…**, and **Delete** controls, plus the same actions on the right-click menu and keyboard shortcuts (F2, F6, F7, Del, Ctrl+X/Ctrl+V). They can change stored data. Dragging within a pane can move items after confirmation. Dragging between panes does not upload or download. Use the explicit transfer buttons for this tutorial.
+The current app also has **New folder**, **Rename**, **Move to…**, and **Delete** controls, plus the same actions on the right-click menu and keyboard shortcuts (F2, F6, F7, Del, Ctrl+X, Ctrl+C, Ctrl+V). They can change stored data. Dragging within a pane can move items after confirmation. Dragging to the other pane uploads or downloads, after you confirm it. Use the transfer buttons for this tutorial.
 
 **Transfer scope** determines what a transfer copies:
 
@@ -423,11 +423,15 @@ Each pane works like a WinSCP file panel. Right-click an item, or click in the f
 | **New folder…** (F7) | Create a folder in the folder you have open. |
 | **Rename…** (F2) | Change the selected item's name. It stays in the same folder. |
 | **Move to…** (F6) | Choose a destination folder for the selected items. |
-| **Cut / Paste** (Ctrl+X / Ctrl+V) | Cut items, open another folder in the same pane, then paste to move them there. |
+| **Cut**, then **Paste here** (Ctrl+X, Ctrl+V) | Cut items, open another folder in the same pane, then paste to move them there. |
+| **Copy**, then **Paste here** (Ctrl+C, Ctrl+V) | Copy items, open another folder, then paste a copy there. In the other pane this uploads or downloads them. |
+| **Copy to…** | Choose a destination folder for a copy of the selected items. |
 | **Copy path** (Ctrl+Shift+C) | Copy the selected item's path, or the open folder's path, to the clipboard. |
 | **Delete…** (Del) | Local items go to the Recycle Bin. Remote items are deleted permanently after you type `DELETE`. |
 
-You can also drag selected items onto a folder in the same pane. In a QRIScloud pane, drop them on the `..` row to move them up one level. Every move shows the exact source and destination and asks you to confirm. Nothing is overwritten, and moves never copy data between panes.
+You can also drag selected items onto a folder in the same pane. In a QRIScloud pane, drop them on the `..` row to move them up one level. Every move shows the exact source and destination and asks you to confirm. Moves and copies inside a pane never overwrite anything.
+
+Dragging items onto the other pane uploads or downloads them, like the transfer buttons. You can also drag files from File Explorer onto the QRIScloud pane. The app always asks before it sends anything, and a file with the same name at the destination may be updated. Take one folder at a time, or any number of files.
 
 ### Copy between two collections
 

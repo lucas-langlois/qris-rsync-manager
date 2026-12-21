@@ -38,6 +38,7 @@ class ResultSummary:
 CONNECTION_DROPPED_CODES = frozenset({10, 12, 30, 35})
 NO_HOST_CODE = 124
 STOPPED_CODE = 130
+NAME_TAKEN_CODE = 73  # Our remote move and copy commands check first (remote_ops).
 
 
 def summarize_result(label: str, code: int, output: str) -> ResultSummary:
@@ -117,6 +118,12 @@ def summarize_result(label: str, code: int, output: str) -> ResultSummary:
             f"{again_words}",
             again,
             show_log=True,
+        )
+    if code == NAME_TAKEN_CODE:
+        return ResultSummary(
+            Outcome.WARNING,
+            f"{label} did not run: the destination folder already has an item with this name.",
+            "Nothing was changed. Rename one of them, or choose another folder.",
         )
     if code == NO_HOST_CODE:
         return ResultSummary(

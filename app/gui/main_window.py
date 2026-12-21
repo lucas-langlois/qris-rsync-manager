@@ -4,6 +4,7 @@ import queue
 import ctypes
 import codecs
 import os
+import posixpath
 import re
 import subprocess
 import sys
@@ -83,6 +84,7 @@ from app.core.paths import (
     detect_ssh,
     is_executable_file,
     logs_dir,
+    remote_name_as_windows,
     short_folder_name,
     windows_name_for_rsync,
     write_rsync_file_list,
@@ -110,7 +112,9 @@ from app.core.receipt_recorder import (
     upload_receipt_roots,
 )
 from app.core.remote_dirs import RemoteDirectoryCache, RemoteEntry, build_list_remote_entries_command, format_bytes
+from app.core.local_copy import CopyCancelled, copy_local_paths, plan_local_copies
 from app.core.remote_ops import (
+    build_remote_copy_into_command,
     build_remote_delete_command,
     build_remote_mkdir_command,
     build_remote_move_command,
@@ -161,6 +165,7 @@ from app.gui.drag_views import (
     PATH_ROLE,
     RemoteMoveTree,
     TAPE_COLOUR,
+    dropped_paths,
     populate_remote_table,
     selected_remote_entries,
 )
@@ -1136,6 +1141,36 @@ class LocalMoveWorker(QObject):
         return
 
 
+class LocalCopyWorker(QObject):
+    output = Signal(str)
+    finished = Signal(int)
+
+    def __init__(self, copies: list[tuple[Path, Path]], resume: bool = False) -> None:
+        super().__init__()
+        self.copies = copies
+        self.resume = resume
+        self._cancelled = threading.Event()
+
+    @Slot()
+    def run(self) -> None:
+        try:
+            copied, skipped = copy_local_paths(
+                self.copies, self._cancelled.is_set, self.output.emit, resume=self.resume
+            )
+            self.output.emit(f"Copied {copied:,} file(s).\n")
+            self.finished.emit(23 if skipped else 0)
+        except CopyCancelled:
+            self.output.emit("Stopped. Files already copied are kept.\n")
+            self.finished.emit(130)
+        except Exception as exc:
+            self.output.emit(f"Copy failed: {exc}\n")
+            self.finished.emit(1)
+
+    @Slot()
+    def cancel(self) -> None:
+        self._cancelled.set()
+
+
 class RecallMediciWorker(QObject):
     output = Signal(str)
     finished = Signal(int)
@@ -1879,6 +1914,17 @@ def remote_delete_question(entries: list[RemoteEntry]) -> str:
     )
 
 
+def names_below_common_folder(paths: list[str], local: bool) -> tuple[str, list[str]]:
+    """The deepest folder holding every file, and the files' names below it, with forward slashes.
+
+    Files of one folder land side by side; files of several keep their subfolders.
+    """
+    module = os.path if local else posixpath
+    base = module.commonpath([module.dirname(path) for path in paths])
+    names = [module.relpath(path, base) for path in paths]
+    return base, [Path(name).as_posix() for name in names] if local else names
+
+
 class MainWindow(QMainWindow):
     def __init__(self) -> None:
         super().__init__()
@@ -1940,6 +1986,8 @@ class MainWindow(QMainWindow):
         self._session_passphrases: dict[str, str] = {}
         self._close_after_stop = False
         self._cut_clipboard: tuple[str, list[str]] | None = None
+        # Copied items: the pane, and its Paths or RemoteEntry objects.
+        self._copied: tuple[str, list] | None = None
 
         self.profile_combo = QComboBox()
         self.local_folder_edit = QLineEdit()
@@ -2212,6 +2260,11 @@ class MainWindow(QMainWindow):
         self.local_tree.moveDropped.connect(self._move_local_items_by_drop)
         self.remote_table.itemSelectionChanged.connect(self._update_transfer_scope_ui)
         self.remote_table.moveDropped.connect(self._move_remote_items_by_drop)
+        for view, side in ((self.local_tree, "local"), (self.remote_table, "right"), (pane.table, "left")):
+            view.takes_from = lambda event, side=side: self._takes_drag(event, side)
+            view.transferDropped.connect(
+                lambda source, paths, target, side=side: self._transfer_dropped(source, paths, side, target)
+            )
         self._install_pane_actions()
 
     def _activity_card(self) -> QFrame:
@@ -2429,6 +2482,7 @@ class MainWindow(QMainWindow):
         self._pending_remote_path = None
         self._pending_remote_force = False
         self._cut_clipboard = None
+        self._copied = None
         self._clear_result()  # Its Run again belongs to the previous profile.
         self._connected = None
         self.remote_tape_label.hide()
@@ -2865,8 +2919,12 @@ class MainWindow(QMainWindow):
                            lambda: self.local_move_button.isEnabled() and has_local_selection()),
                 PaneAction("Cut", ("Ctrl+X",), lambda: self._cut_items(local),
                            lambda: self.local_move_button.isEnabled() and has_local_selection()),
-                PaneAction("Paste (move here)", ("Ctrl+V",), lambda: self._paste_items(local),
-                           lambda: self.local_move_button.isEnabled() and self._has_cut_items(local)),
+                PaneAction("Copy", ("Ctrl+C",), lambda: self._copy_items(local),
+                           lambda: self.local_move_button.isEnabled() and has_local_selection()),
+                PaneAction("Paste here", ("Ctrl+V",), lambda: self._paste_items(local),
+                           lambda: self.local_move_button.isEnabled() and self._can_paste(local)),
+                PaneAction("Copy to…", (), lambda: self._copy_to(local),
+                           lambda: self.local_move_button.isEnabled() and has_local_selection()),
                 None,
                 PaneAction("Copy path", ("Ctrl+Shift+C",), lambda: copy_paths(local), lambda: True),
                 PaneAction("Delete…", ("Delete",), self._local_delete_selected,
@@ -2890,8 +2948,12 @@ class MainWindow(QMainWindow):
                            lambda: self.remote_move_button.isEnabled() and has_remote_selection(right)),
                 PaneAction("Cut", ("Ctrl+X",), lambda: self._cut_items(right),
                            lambda: self.remote_move_button.isEnabled() and has_remote_selection(right)),
-                PaneAction("Paste (move here)", ("Ctrl+V",), lambda: self._paste_items(right),
-                           lambda: self.remote_move_button.isEnabled() and self._has_cut_items(right)),
+                PaneAction("Copy", ("Ctrl+C",), lambda: self._copy_items(right),
+                           lambda: self.remote_move_button.isEnabled() and has_remote_selection(right)),
+                PaneAction("Paste here", ("Ctrl+V",), lambda: self._paste_items(right),
+                           lambda: self.remote_move_button.isEnabled() and self._can_paste(right)),
+                PaneAction("Copy to…", (), lambda: self._copy_to(right),
+                           lambda: self.remote_move_button.isEnabled() and has_remote_selection(right)),
                 None,
                 PaneAction("Get files from this archive…", (), self._get_from_archive,
                            lambda: self.download_button.isEnabled() and self._selected_archive_entry() is not None),
@@ -2917,8 +2979,12 @@ class MainWindow(QMainWindow):
                            lambda: pane.move_button.isEnabled() and has_remote_selection("left")),
                 PaneAction("Cut", ("Ctrl+X",), lambda: self._cut_items("left"),
                            lambda: pane.move_button.isEnabled() and has_remote_selection("left")),
-                PaneAction("Paste (move here)", ("Ctrl+V",), lambda: self._paste_items("left"),
-                           lambda: pane.move_button.isEnabled() and self._has_cut_items("left")),
+                PaneAction("Copy", ("Ctrl+C",), lambda: self._copy_items("left"),
+                           lambda: pane.move_button.isEnabled() and has_remote_selection("left")),
+                PaneAction("Paste here", ("Ctrl+V",), lambda: self._paste_items("left"),
+                           lambda: pane.move_button.isEnabled() and self._can_paste("left")),
+                PaneAction("Copy to…", (), lambda: self._copy_to("left"),
+                           lambda: pane.move_button.isEnabled() and has_remote_selection("left")),
                 None,
                 PaneAction("Copy path", ("Ctrl+Shift+C",), lambda: copy_paths("left"), lambda: True),
                 PaneAction("Delete…", ("Delete",), lambda: self._remote_delete_selected("left"),
@@ -3676,13 +3742,284 @@ class MainWindow(QMainWindow):
             self._show_errors(["Select one or more items to cut."])
             return
         self._cut_clipboard = (pane, paths)
+        self._copied = None
         self._append_log(
             f"Cut {len(paths):,} item(s). Open the destination folder in the same pane and press Ctrl+V "
             "(or right-click → Paste) to move them there.\n"
         )
         self.transfer_status_label.setText(f"{len(paths):,} item(s) cut — paste in the same pane to move them.")
 
+    def _copy_items(self, pane: str) -> None:
+        items = self._selected_local_paths() if pane == "local" else list(self._remote_pane_state(pane)[3])
+        if not items:
+            self._show_errors(["Select one or more items to copy."])
+            return
+        self._copied = (pane, items)
+        self._cut_clipboard = None
+        self.transfer_status_label.setText(f"{len(items):,} item(s) copied — open a folder in either pane and paste.")
+
+    def _paste_target(self, pane: str) -> str:
+        """The selected folder, or the open one."""
+        if pane == "local":
+            return str(self._local_paste_target())
+        current, _loaded, _entries, selected = self._remote_pane_state(pane)
+        return selected[0].path if len(selected) == 1 and selected[0].is_dir else current
+
+    def _can_paste(self, pane: str) -> bool:
+        return self._copied is not None or self._has_cut_items(pane)
+
+    def _copy_to(self, pane: str) -> None:
+        """Copy to…: pick a folder, then copy the selected items there."""
+        if pane == "local":
+            paths = self._selected_local_paths()
+            start = self.local_folder_edit.text() or str(Path.home())
+            target = QFileDialog.getExistingDirectory(self, f"Copy {len(paths):,} item(s) to…", start) if paths else ""
+            if target:
+                self._copy_local_items(paths, target)
+            return
+        profile = self._remote_operation_profile()
+        if not profile:
+            return
+        current, _loaded, _entries, selected = self._remote_pane_state(pane)
+        passphrase = self._get_session_passphrase(profile) if selected else None
+        if passphrase is None:
+            return
+        dialog = RemoteBrowserDialog(profile, self.detected_ssh, current, passphrase, parent=self)
+        dialog.setWindowTitle(f"Copy {len(selected):,} item(s) to… (same collection only)")
+        if dialog.exec() == QDialog.Accepted:
+            self._copy_remote_items(pane, selected, dialog.selected_path)
+
+    @staticmethod
+    def _landing_preview(pairs: list[tuple[str, str]]) -> str:
+        preview = "\n".join(f"{source}\n  → {landing}" for source, landing in pairs[:10])
+        return preview + (f"\n... and {len(pairs) - 10:,} more" if len(pairs) > 10 else "")
+
+    def _is_busy_with_message(self) -> bool:
+        busy = self.current_thread or self.remote_thread or self.compare_thread or self.collection_pane.is_busy()
+        if busy:
+            QMessageBox.information(self, "Operation running", "Wait for the current operation to finish.")
+        return bool(busy)
+
+    def _copy_local_items(self, paths: list[Path], target: str) -> None:
+        if self._is_busy_with_message():
+            return
+        try:
+            copies = plan_local_copies(paths, target)
+        except (OSError, ValueError) as exc:
+            self._show_errors([str(exc)])
+            return
+        preview = self._landing_preview([(str(source), str(landing)) for source, landing in copies])
+        if (
+            QMessageBox.question(
+                self,
+                "Copy local items",
+                f"Copy {len(copies):,} local item(s)?\n\n{preview}",
+                QMessageBox.Yes | QMessageBox.No,
+                QMessageBox.No,
+            )
+            != QMessageBox.Yes
+        ):
+            return
+
+        def start(resume: bool = False) -> None:
+            self._start_worker(
+                LocalCopyWorker(copies, resume),
+                "Copy local items",
+                refresh_local=True,
+                show_result=True,
+                run_again=lambda: start(resume=True),
+            )
+
+        start()
+
+    def _copy_remote_items(self, side: str, entries: list[RemoteEntry], target: str) -> None:
+        """Copy inside one collection. The copy runs on QRIScloud."""
+        profile = self._remote_operation_profile()
+        if not profile:
+            return
+        sources = [entry.path for entry in entries]
+        try:
+            root = collection_of_remote_path(sources[0])
+            build_remote_copy_into_command(profile, sources, target, root, ssh_path=self.detected_ssh)
+        except ValueError as exc:
+            self._show_errors([str(exc)])
+            return
+        on_tape = sum(entry.on_tape for entry in entries)
+        tape = (
+            f"{on_tape:,} of these files are on tape. Recall them first, or the copy waits for the tape, "
+            "which can take hours."
+            if on_tape
+            else "Any file on tape is recalled when it is copied, which can take hours."
+        )
+        preview = self._landing_preview([(path, f"{target.rstrip('/')}/{path.rsplit('/', 1)[-1]}") for path in sources])
+        if (
+            QMessageBox.question(
+                self,
+                "Copy on QRIScloud",
+                f"Copy {len(sources):,} item(s) within {root.rsplit('/', 1)[-1]}?\n\n{preview}\n\n"
+                f"The copy uses more of the collection's quota. Nothing is replaced. {tape}",
+                QMessageBox.Yes | QMessageBox.No,
+                QMessageBox.No,
+            )
+            != QMessageBox.Yes
+        ):
+            return
+        passphrase = self._get_session_passphrase(profile)
+        if passphrase is None:
+            return
+
+        def after(_worker: object, _code: int) -> None:
+            # Also after Stop or a failure: some items may have been copied.
+            self.remote_directory_cache.invalidate(profile, target, subdirectories=True)
+            self.collection_pane.invalidate(profile, target)
+            if side == "left":
+                self.collection_pane.refresh(force=True)
+
+        def start(resume: bool = False) -> None:
+            def command_factory(attempt_profile: Profile) -> list[str]:
+                return build_remote_copy_into_command(
+                    attempt_profile,
+                    sources,
+                    target,
+                    root,
+                    ssh_path=self.detected_ssh,
+                    batch_mode=not bool(passphrase),
+                    resume=resume,
+                )
+
+            self._start_worker(
+                FallbackCommandWorker(
+                    profile,
+                    command_factory,
+                    f"remote_copy_{profile.name}",
+                    passphrase=passphrase,
+                    ssh_path=self.detected_ssh,
+                ),
+                "Copy on QRIScloud",
+                refresh_remote=side == "right",
+                cleanup=after,
+                show_result=True,
+                run_again=lambda: start(resume=True),
+            )
+
+        start()
+
+    # Dragging or pasting into the other pane is a transfer, asked about like the buttons' transfers ---
+
+    def _takes_drag(self, event, pane: str) -> bool:
+        """Whether a drag that did not start in *pane* may be dropped on it."""
+        source = event.source()
+        if source is None:
+            # File Explorer: only into QRIScloud, not into the local pane or a collection copy.
+            welcome = pane == "right" and not self._collection_mode() and bool(dropped_paths(event))
+        else:
+            welcome = source in (self.local_tree, self.remote_table, self.collection_pane.table)
+        return welcome and self.upload_button.isEnabled()
+
+    def _transfer_dropped(self, source: object, paths: list[str], pane: str, target: str) -> None:
+        origin = "right" if source is self.remote_table else "left" if source is self.collection_pane.table else "local"
+        items: list = [Path(path) for path in paths]
+        if origin != "local":
+            wanted = set(paths)
+            items = [entry for entry in self._remote_pane_state(origin)[3] if entry.path in wanted]
+            if len(items) != len(wanted):
+                self._show_errors(["The selection changed while dragging. Try again."])
+                return
+        self._transfer_items(origin, items, pane, target)
+
+    @staticmethod
+    def _same_collection(first: str, second: str) -> bool:
+        try:
+            return collection_of_remote_path(first) == collection_of_remote_path(second)
+        except ValueError:
+            return False
+
+    def _transfer_items(self, origin: str, items: list, pane: str, target: str) -> None:
+        """Send, get or copy *items* into *target*, a folder of the other pane."""
+        if self._is_busy_with_message():
+            return
+        if "local" not in (origin, pane):
+            if self._same_collection(items[0].path, target):
+                # Both panes may show folders of one collection.
+                self._copy_remote_items(pane, items, target)
+                return
+            self._start_collection_copy(False, origin == "left", [entry.path for entry in items], target)
+            return
+        profile = self.current_profile()
+        if not profile:
+            return
+        upload = pane != "local"
+        direction = "upload" if upload else "download"
+        folders = [item for item in items if (item.is_dir() if upload else item.is_dir)]
+        if folders and len(items) > 1:
+            self._show_errors(
+                ["Drag or paste one folder at a time, or any number of files. For a whole project, use Send or Get."]
+            )
+            return
+        first = items[0]
+        errors = self._profile_errors(profile, require_rsync=True)
+        errors.extend(
+            validate_transfer_inputs(
+                profile, str(first) if upload else target, target if upload else first.path, direction=direction
+            )
+        )
+        if errors:
+            self._show_errors(errors)
+            return
+        if folders and upload:
+            self._start_upload_scan(
+                profile,
+                False,
+                local_path=str(first),
+                scope="selected",
+                selected_local_paths=[first],
+                include_source_directory=True,
+                remote_path=target,
+            )
+            return
+        if folders:
+            # Its contents go into a folder of the same name, which rsync creates.
+            local_path = str(Path(target) / remote_name_as_windows(first.name))
+            self._start_resolved_rsync(
+                profile, False, direction, "folder", [], [], None, None, local_path, first.path, None, None
+            )
+            return
+        local_path, remote_path, names_from = (str(first), target, None) if upload else (target, first.path, None)
+        if len(items) > 1:
+            try:
+                base, names = names_below_common_folder([str(item) if upload else item.path for item in items], upload)
+            except ValueError:
+                self._show_errors(["Drag files from one drive at a time."])
+                return
+            names_from = write_rsync_file_list(new_log_file(f"{direction}_dropped_files").with_suffix(".txt"), names)
+            local_path, remote_path = (base, target) if upload else (target, base)
+        single = first if len(items) == 1 else None
+        self._start_resolved_rsync(
+            profile,
+            False,
+            direction,
+            "selected",
+            items if upload else [],
+            [] if upload else items,
+            single if upload else None,
+            None if upload else single,
+            local_path,
+            remote_path,
+            names_from if upload else None,
+            None if upload else names_from,
+        )
+
     def _paste_items(self, pane: str) -> None:
+        if self._copied is not None:
+            origin, items = self._copied  # Kept, so it can be pasted again elsewhere.
+            target = self._paste_target(pane)
+            if origin != pane:
+                self._transfer_items(origin, items, pane, target)
+            elif pane == "local":
+                self._copy_local_items(items, target)
+            else:
+                self._copy_remote_items(pane, items, target)
+            return
         clipboard = self._cut_clipboard
         if not clipboard:
             self._show_errors(["Nothing to paste. Select items and use Cut (Ctrl+X) first."])
@@ -3691,8 +4028,8 @@ class MainWindow(QMainWindow):
         if source_pane != pane:
             self._show_errors(
                 [
-                    "Paste in the same pane you cut from. Cut and Paste only moves items; "
-                    "use the transfer buttons to upload, download or copy between panes."
+                    "Cut items can only be moved within the same pane you cut them from. "
+                    "To send them to the other pane, use Copy (Ctrl+C), then Paste."
                 ]
             )
             return
@@ -4302,7 +4639,14 @@ class MainWindow(QMainWindow):
         self.download_dry_run_button.setEnabled(right_ok)
         self.download_button.setEnabled(right_ok)
 
-    def _start_collection_copy(self, dry_run: bool, left_to_right: bool) -> None:
+    def _start_collection_copy(
+        self,
+        dry_run: bool,
+        left_to_right: bool,
+        sources: list[str] | None = None,
+        destination: str | None = None,
+    ) -> None:
+        """Copy the selection or the open folder, or the given items into the given folder."""
         profile = self.current_profile()
         if not profile:
             return
@@ -4320,17 +4664,18 @@ class MainWindow(QMainWindow):
             return
         scope = str(self.transfer_scope_combo.currentData())
         if left_to_right:
-            source_folder, destination = left_path, right_path
+            source_folder, open_folder = left_path, right_path
             selected = self.collection_pane.selected_entries()
         else:
-            source_folder, destination = right_path, left_path
+            source_folder, open_folder = right_path, left_path
             selected = self._selected_remote_entries()
-        if scope == "selected":
+        destination = destination or open_folder
+        if sources is None and scope == "selected":
             if not selected:
                 self._show_errors(["Select one or more items in the source pane, or choose Current folder."])
                 return
             sources = [entry.path for entry in selected]
-        else:
+        elif sources is None:
             sources = [source_folder]
         try:
             landings = collection_copy_destinations(sources, destination)
@@ -4528,7 +4873,7 @@ class MainWindow(QMainWindow):
         source = local_transfer_path if direction == "upload" else remote_transfer_path
         destination = remote_transfer_path if direction == "upload" else local_transfer_path
         item_count = len(selected_local_files) if direction == "upload" else len(selected_remote_files)
-        count_text = f"{item_count:,} selected item(s)" if scope == "selected" else "current folder (recursive)"
+        count_text = f"{item_count:,} selected item(s)" if scope == "selected" else "whole folder, with its subfolders"
         if scan is not None:
             count_text = f"{scan.file_count:,} files ({scan.total_bytes:,} bytes; {scan.tiny_file_count:,} under 1 MB)"
         warnings = ""
@@ -4706,9 +5051,10 @@ class MainWindow(QMainWindow):
         scope: str = "folder",
         selected_local_paths: list[Path] | None = None,
         include_source_directory: bool = False,
+        remote_path: str | None = None,
     ) -> None:
         local_path = local_path or self.local_folder_edit.text()
-        remote_path = self.remote_path_edit.text()
+        remote_path = remote_path or self.remote_path_edit.text()
         selected_paths = selected_local_paths or []
 
         def continue_upload(worker: object, code: int) -> None:
@@ -5036,7 +5382,7 @@ class MainWindow(QMainWindow):
     def _cancel_current(self) -> None:
         if isinstance(
             self.current_worker,
-            (CommandWorker, SshTestWorker, RecallMediciWorker, FolderScanWorker, UploadAnalysisWorker, PackagedUploadWorker, LocalDeleteWorker, LocalMoveWorker, TapeStatusWorker, BunyaSubmitWorker, ArchiveInfoWorker, ArchiveExtractWorker),
+            (CommandWorker, SshTestWorker, RecallMediciWorker, FolderScanWorker, UploadAnalysisWorker, PackagedUploadWorker, LocalDeleteWorker, LocalMoveWorker, TapeStatusWorker, BunyaSubmitWorker, ArchiveInfoWorker, ArchiveExtractWorker, LocalCopyWorker),
         ):
             if isinstance(self.current_worker, (LocalDeleteWorker, LocalMoveWorker)):
                 self._append_log("\nThe current local filesystem operation cannot be interrupted safely.\n")

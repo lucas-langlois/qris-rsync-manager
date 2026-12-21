@@ -1101,7 +1101,8 @@ def test_shortcuts_are_bound_to_the_list_not_the_path_field(monkeypatch, tmp_pat
         "Del": "Delete…",
         "Backspace": "Up one level",
         "Ctrl+X": "Cut",
-        "Ctrl+V": "Paste (move here)",
+        "Ctrl+C": "Copy",
+        "Ctrl+V": "Paste here",
     }
     for key, label in expected.items():
         assert labels[key] == label
@@ -1206,7 +1207,8 @@ def test_context_menu_runs_and_enables_actions_for_the_selection(monkeypatch, tm
 
     on_item, on_empty = seen
     assert on_item["Rename…"] and on_item["Delete…"] and on_item["Cut"] and on_item["Move to…"]
-    assert not on_item["Paste (move here)"]
+    assert on_item["Copy"] and on_item["Copy to…"] and not on_empty["Copy"] and not on_empty["Copy to…"]
+    assert not on_item["Paste here"]
     assert not on_empty["Delete…"] and not on_empty["Cut"] and not on_empty["Move to…"]
     assert on_empty["New folder…"] and on_empty["Refresh"]
     # Shortcuts stay live after the menu closes; they re-check state when pressed.
