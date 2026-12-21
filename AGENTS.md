@@ -90,6 +90,8 @@ Default transfer flags:
 -a -v -h --progress --partial -W --outbuf=N --info=progress2 --human-readable
 ```
 
+Uploads add `UPLOAD_ACCESS_OPTIONS`, so new files and folders take the collection's group and are writable by it, and items already on QRIScloud keep their permissions. Without them, `-a` sent the Windows modes (755/644) and removed the setgid bit, leaving uploads in the user's personal group (found 22 Dec 2026). `--omit-dir-times` is there because only a folder's owner may set its date: without it, an upload into a colleague's folder would end with code 23. Keep the umask at 0002, not 0007: older uploads outside the collection's group are readable by colleagues only through the "other" bits.
+
 Do not use `-c` by default. QRIScloud documentation warns checksum/delta behavior can be costly for stale data.
 
 Do not use `--delete` or mirror mode unless explicitly designed later with strong confirmations.

@@ -57,6 +57,22 @@ TRANSFER_RECORD_OPTIONS = [
     "--checksum-choice=md5",
 ]
 
+# Uploads: let new items take the collection's group and be writable by it.
+# Plain -a copies the Windows modes (755/644), which also removes the setgid
+# bit that passes the group on, so colleagues could not change the files.
+# With --no-p, items already on QRIScloud keep their permissions. The server's
+# umask (0022) would remove group write again; 0002 keeps others' read access,
+# which some older uploads outside the collection's group rely on.
+UPLOAD_ACCESS_OPTIONS = [
+    "--no-p",
+    "--no-o",
+    "--no-g",
+    "--chmod=ug+rwX",
+    # Only a folder's owner may set its date, so in a colleague's folder this would end with code 23.
+    "--omit-dir-times",
+    "--rsync-path=umask 0002 && rsync",
+]
+
 
 def remote_target(profile: Profile, remote_path: str | None = None) -> str:
     clean = profile.normalized()
@@ -169,6 +185,7 @@ def build_rsync_command(
     command.append(f"--exclude={RECEIPT_DIR_NAME}/")
     command.append(f"--exclude={COPY_PARTIAL_DIR}/")
     if direction == "upload":
+        command.extend(UPLOAD_ACCESS_OPTIONS)
         # File-server system folders are unreadable and never research data.
         command.extend(f"--exclude={name}/" for name in WINDOWS_SYSTEM_FOLDER_NAMES)
         # The app's own temporary archive folder, when it is inside the source.
