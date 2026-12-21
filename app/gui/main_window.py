@@ -63,6 +63,7 @@ from app.core.archive_upload import (
     UploadArchivePlan,
     UploadPackage,
     analyze_upload_tree,
+    archive_remote_root,
     ARCHIVE_TEMP_RESERVE_BYTES,
     NotEnoughTempSpace,
     plan_archive_batches,
@@ -794,11 +795,7 @@ class PackagedUploadWorker(QObject, TransferRetryMixin):
                     f"Some loose files were not sent (rsync exit code {code}); "
                     "continuing with the archives. See the log above.\n"
                 )
-            payload_remote = (
-                f"{self.remote_path.rstrip('/')}/{self.plan.root.name}"
-                if self.include_source_directory
-                else self.remote_path
-            )
+            payload_remote = archive_remote_root(self.plan, self.remote_path, self.include_source_directory)
             code = self._upload_archives_in_batches(self.plan, payload_remote, log_file)
             if code == 0:
                 code = loose_code
@@ -5083,9 +5080,8 @@ class MainWindow(QMainWindow):
             if dry_run or not worker.result.groups:
                 upload(worker.result)
                 return
-            name = Path(local_path).name if include_source_directory else ""
-            remote_root = f"{remote_path.rstrip('/')}/{windows_name_for_rsync(name)}" if name else remote_path
-            self._check_existing_archives(profile, worker.result, local_path, remote_root, upload)
+            remote_root = archive_remote_root(worker.result, remote_path, include_source_directory)
+            self._check_existing_archives(profile, worker.result, remote_root, upload)
 
         def upload(archive_plan: UploadArchivePlan) -> None:
             self._start_resolved_rsync(
@@ -5109,7 +5105,7 @@ class MainWindow(QMainWindow):
         self._start_worker(UploadAnalysisWorker(local_path), "Analyse upload folder", after_finish=continue_upload)
 
     def _check_existing_archives(
-        self, profile: Profile, archive_plan: UploadArchivePlan, local_path: str, remote_root: str, upload
+        self, profile: Profile, archive_plan: UploadArchivePlan, remote_root: str, upload
     ) -> None:
         """Upload, unless that would replace an archive that differs: then offer the comparison instead."""
         passphrase = self._get_session_passphrase(profile)
@@ -5131,13 +5127,13 @@ class MainWindow(QMainWindow):
             box = QMessageBox(self)
             box.setIcon(QMessageBox.Warning)
             box.setWindowTitle("Already packed on QRIScloud")
-            box.setText(replace_warning(Path(local_path).name, worker.would_replace))
+            box.setText(replace_warning(archive_plan.root.name, worker.would_replace))
             compare = box.addButton("Compare first…", QMessageBox.AcceptRole)
             box.addButton(QMessageBox.Cancel)
             box.setDefaultButton(compare)
             box.exec()
             if box.clickedButton() is compare:
-                self._build_sync_selection(MODE_UPLOAD, local_path, remote_root)
+                self._build_sync_selection(MODE_UPLOAD, str(archive_plan.root), remote_root)
 
         self._start_worker(
             ExistingArchivesWorker(profile, archive_plan, remote_root, self.detected_ssh, passphrase=passphrase),

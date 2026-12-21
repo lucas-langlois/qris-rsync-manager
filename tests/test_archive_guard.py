@@ -112,7 +112,7 @@ def test_upload_continues_when_nothing_would_be_replaced_and_stops_when_unsure(m
     window, started, errors = _file_action_window(monkeypatch, tmp_path)
     plan = _plan(tmp_path)
     uploads: list[object] = []
-    window._check_existing_archives(PROFILE, plan, str(plan.root), "/data/Q9560/Trip", uploads.append)
+    window._check_existing_archives(PROFILE, plan, "/data/Q9560/Trip", uploads.append)
     check, _label, kwargs = started[0]
     check.problem = "No QRIScloud host could be reached."
     kwargs["after_finish"](check, 255)
@@ -123,6 +123,35 @@ def test_upload_continues_when_nothing_would_be_replaced_and_stops_when_unsure(m
     kwargs["after_finish"](check, 0)
     assert uploads == [plan]
     window.close()
+
+
+def test_the_check_looks_where_the_upload_writes(monkeypatch, tmp_path) -> None:
+    """A typed path can differ in letter case or go through a link; the upload uses the scanned folder's name."""
+    window, started, _errors = _file_action_window(monkeypatch, tmp_path)
+    plan = _plan(tmp_path)
+    window._start_upload_scan(
+        window.current_profile(), False, local_path=str(tmp_path / "tRIP"),
+        include_source_directory=True, remote_path="/data/Q9560/archive",
+    )
+    started[0][0].result = plan
+    started[0][2]["after_finish"](started[0][0], 0)
+    assert started[1][0].remote_root == "/data/Q9560/archive/Trip"
+    window.close()
+
+
+def test_folders_the_upload_leaves_out_do_not_stop_it(monkeypatch, tmp_path) -> None:
+    plan = _plan(tmp_path)
+    monkeypatch.setattr("app.gui.archive_guard.holds_extracted_files", lambda folder: folder.name == "raw")
+    worker, code = _run(monkeypatch, plan, (0, _listing(plan, size_change=40)))
+    assert (code, worker.would_replace) == (0, [])
+
+
+def test_a_folder_that_changed_since_the_scan_is_not_sent(monkeypatch, tmp_path) -> None:
+    plan = _plan(tmp_path)
+    listing = _listing(plan)
+    (plan.root / "raw" / "new.txt").write_text("new", encoding="utf-8")
+    worker, code = _run(monkeypatch, plan, (0, listing))
+    assert code == 1 and worker.would_replace is None and "Could not compare" in worker.problem
 
 
 def test_preview_does_not_need_the_check(monkeypatch, tmp_path) -> None:

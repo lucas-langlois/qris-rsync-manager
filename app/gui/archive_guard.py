@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from app.core.archive_upload import UploadArchivePlan, archive_expectations
+from app.core.archive_upload import UploadArchivePlan, archive_expectations, subset_upload_plan
+from app.core.archive_extract import holds_extracted_files
 from app.core.profiles import Profile, fallback_hosts, profile_with_host
 from app.core.sync_compare import (
     RemoteManifestCollector,
@@ -53,7 +54,14 @@ class ExistingArchivesWorker(ArchiveInfoWorker):
             if not remote.records:
                 self.would_replace = []
                 return 0
-            rows = build_sync_plan({}, remote.records, archive_expectations(self.plan, self._cancelled)).items
+            # The upload itself leaves out folders that hold files got from an archive.
+            sent = {folder.relative_folder for folder in self.plan.folders if not holds_extracted_files(folder.folder)}
+            try:
+                expected = archive_expectations(subset_upload_plan(self.plan, sent), self._cancelled)
+            except Exception as exc:  # Usually a file that changed since the scan.
+                self.problem = f"Could not compare this folder with its archives: {exc}"
+                return 1
+            rows = build_sync_plan({}, remote.records, expected).items
             self.would_replace = [
                 row.path for row in rows if row.status in (SyncStatus.ARCHIVE_CHANGED, SyncStatus.ARCHIVE_SHRUNK)
             ]

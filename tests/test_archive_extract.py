@@ -441,6 +441,8 @@ def test_the_remote_command_works_with_real_gnu_tar(tmp_path) -> None:
     result = subprocess.run(
         [str(MSYS_BASH), "-c", remote], input=b"".join(m.name.encode() + b"\0" for m in wanted),
         capture_output=True, timeout=60,
+        # Started from PowerShell, bash would otherwise find Windows' own tar.exe first.
+        env={**os.environ, "PATH": str(MSYS_BASH.parent) + os.pathsep + os.environ["PATH"]},
     )
     assert result.returncode == 0, result.stderr
     out = tmp_path / "out"

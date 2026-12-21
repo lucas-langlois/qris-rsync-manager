@@ -631,6 +631,15 @@ def archive_expectations(
     return expectations
 
 
+def archive_remote_root(plan: UploadArchivePlan, remote_path: str, include_source_directory: bool) -> str:
+    """The QRIScloud folder the archives of *plan* go under.
+
+    The upload and the check before it must both use this: the name comes from
+    the scanned folder, because a typed path can differ in letter case or be a link.
+    """
+    return f"{remote_path.rstrip('/')}/{plan.root.name}" if include_source_directory else remote_path
+
+
 def subset_upload_plan(plan: UploadArchivePlan, relative_folders: set[str]) -> UploadArchivePlan:
     """Return a copy of *plan* that only archives the given folders."""
     return UploadArchivePlan(

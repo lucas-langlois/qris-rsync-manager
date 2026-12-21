@@ -220,7 +220,9 @@ def build_archive_manifest_command(
     folder = shlex.quote(_clean_remote_path(remote_path))
     remote_command = (
         f"if [ -d {folder} ]; then cd {folder} && find . "
-        f"\\( -path ./.afm -o -name {RECEIPT_DIR_NAME} -o -name {COPY_PARTIAL_DIR} \\) -prune -o "
+        # Nothing can be replaced inside a folder this account cannot enter.
+        f"\\( -path ./.afm -o -name {RECEIPT_DIR_NAME} -o -name {COPY_PARTIAL_DIR} "
+        "-o -type d ! -executable \\) -prune -o "
         "-type f \\( -name '*.tar' -o -name '*.tar.inventory.txt' \\) "
         "-printf '%P\\t%s\\t%T@\\t%b\\n'; fi"
     )
