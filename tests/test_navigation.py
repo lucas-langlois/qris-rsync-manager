@@ -394,6 +394,7 @@ def test_typing_a_remote_path_opens_it(window, monkeypatch) -> None:
     window.left_stack.setCurrentWidget(pane)
     window.show()  # Focus only moves in a visible window.
     window.activateWindow()
+    assert QTest.qWaitForWindowActive(window)
     for edit, bar, typed, opened in (
         (window.remote_path_edit, window.remote_navigation.path_bar, "/data/Q0101/x", lambda: window.remote_entries_path),
         (pane.path_edit, pane.navigation.path_bar, "/data/Q0202/x", lambda: pane.entries_path),
