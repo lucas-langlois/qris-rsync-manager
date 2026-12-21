@@ -1822,3 +1822,25 @@ def test_run_again_repeats_the_upload_with_a_fresh_receipt(monkeypatch, tmp_path
     assert second.receipt_plan is not first.receipt_plan
     assert second.receipt_plan.local_root == first.receipt_plan.local_root
     window.close()
+
+
+def test_deleting_from_qriscloud_says_what_is_lost_and_needs_the_exact_word(monkeypatch, tmp_path) -> None:
+    window, started, _errors = _file_action_window(monkeypatch, tmp_path)
+    questions: list[str] = []
+    answers = iter([("", True), ("delete", True), ("DELETE", False), ("DELETE", True)])
+
+    def ask(_parent, _title, question, *_args, **_kwargs):
+        questions.append(question)
+        return next(answers)
+
+    monkeypatch.setattr(QInputDialog, "getText", ask)
+    window.remote_table.selectAll()
+    for _attempt in range(3):
+        window._remote_delete_selected("right")
+        assert not started
+    window._remote_delete_selected("right")
+    assert len(started) == 1
+    assert "1 folder(s) and everything inside and 1 file(s)" in questions[0]
+    assert "/data/Q9560/archive/  (whole folder)" in questions[0]
+    assert "cannot be undone" in questions[0]
+    window.close()

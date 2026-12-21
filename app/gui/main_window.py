@@ -1859,6 +1859,26 @@ class SyncCompareWorker(QObject):
                 self._cancelled.set()
 
 
+def remote_delete_question(entries: list[RemoteEntry]) -> str:
+    """What is about to be deleted for good, folders first because they hide the most."""
+    folders = [entry for entry in entries if entry.is_dir]
+    files = [entry for entry in entries if not entry.is_dir]
+    kinds = []
+    if folders:
+        kinds.append(f"{len(folders):,} folder(s) and everything inside")
+    if files:
+        kinds.append(f"{len(files):,} file(s)")
+    lines = [f"- {entry.path}/  (whole folder)" for entry in folders] + [f"- {entry.path}" for entry in files]
+    preview = "\n".join(lines[:10])
+    if len(lines) > 10:
+        preview += f"\n... and {len(lines) - 10:,} more"
+    return (
+        f"This deletes {' and '.join(kinds)} from QRIScloud, for everyone who uses this collection.\n"
+        f"There is no recycle bin on QRIScloud: this cannot be undone.\n\n{preview}\n\n"
+        "Type DELETE to confirm:"
+    )
+
+
 class MainWindow(QMainWindow):
     def __init__(self) -> None:
         super().__init__()
@@ -3062,8 +3082,7 @@ class MainWindow(QMainWindow):
         confirmation, accepted = QInputDialog.getText(
             self,
             "Delete local items",
-            f"Type DELETE to permanently delete {len(unique):,} selected item(s).\n\n{preview}\n\n"
-            "Items will be moved to the Recycle Bin in the background:",
+            f"Type DELETE to move {len(unique):,} selected item(s) to the Recycle Bin.\n\n{preview}",
         )
         if not accepted or confirmation.strip() != "DELETE":
             return
@@ -3626,14 +3645,7 @@ class MainWindow(QMainWindow):
         if not entries:
             self._show_errors(["Select one or more remote files or folders to delete."])
             return
-        preview = "\n".join(f"- {entry.path}" for entry in entries[:10])
-        if len(entries) > 10:
-            preview += f"\n... and {len(entries) - 10:,} more"
-        typed, accepted = QInputDialog.getText(
-            self,
-            "Delete remote items",
-            f"Type DELETE to permanently delete {len(entries):,} remote item(s):\n\n{preview}",
-        )
+        typed, accepted = QInputDialog.getText(self, "Delete from QRIScloud", remote_delete_question(entries))
         if not accepted or typed != "DELETE":
             return
         passphrase = self._get_session_passphrase(profile)
