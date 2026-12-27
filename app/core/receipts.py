@@ -24,7 +24,7 @@ import re
 import time
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path, PurePosixPath
 from typing import Protocol
 
@@ -124,6 +124,21 @@ def utc_stamp(moment: datetime | None = None) -> str:
     return (moment or datetime.now(timezone.utc)).strftime("%Y%m%dT%H%M%SZ")
 
 
+def utc_from_ns(modified_ns: int) -> datetime | None:
+    """A file's modified time, or None when it is beyond the year 9999.
+
+    Windows' own conversion fails for dates before 1970 and after 3000.
+    """
+    try:
+        return datetime.fromtimestamp(modified_ns / 1_000_000_000, timezone.utc)
+    except (OSError, OverflowError, ValueError):
+        pass
+    try:
+        return datetime(1970, 1, 1, tzinfo=timezone.utc) + timedelta(microseconds=modified_ns // 1000)
+    except OverflowError:
+        return None
+
+
 def utc_iso(moment: datetime | None = None) -> str:
     return (moment or datetime.now(timezone.utc)).replace(microsecond=0).isoformat()
 
@@ -162,9 +177,11 @@ def hash_transferred_files(
         try:
             info = os.stat(local_path)
             digest = known.get(name) or _md5(local_path, cancel_event)
-            modified = datetime.fromtimestamp(info.st_mtime_ns / 1_000_000_000, timezone.utc)
+            modified = utc_from_ns(info.st_mtime_ns)
             files.append(
-                ReceiptFile(relative, remote_path, str(local_path), info.st_size, utc_iso(modified), digest)
+                ReceiptFile(
+                    relative, remote_path, str(local_path), info.st_size, utc_iso(modified) if modified else None, digest
+                )
             )
         except ReceiptCancelled:
             raise

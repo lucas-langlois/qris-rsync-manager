@@ -15,10 +15,10 @@ from hashlib import sha256
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
-from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 from typing import Protocol
 
+from .archive_extract import _retry_while_busy
 from .file_scan import FolderScan
 from .paths import (
     detect_tar,
@@ -28,7 +28,7 @@ from .paths import (
     is_excluded_folder_name,
     write_rsync_file_list,
 )
-from .receipts import RECEIPT_DIR_NAME
+from .receipts import RECEIPT_DIR_NAME, utc_from_ns
 
 
 # A folder is archived when more than this many of its direct files share one
@@ -401,11 +401,7 @@ def prepare_upload_package(
                         _emit(progress_callback, f"Creating archive: {archive_path.name}")
                         _write_tar(staged_archive_path, folder_plan.folder, members, cancel_event,
                                    progress_callback, tar_executable or "", display_name=archive_path.name)
-                        os.replace(_windows_io_path(staged_archive_path), _windows_io_path(archive_path))
-                        _write_inventory(inventory_path, group, members)
-                        stable_mtime = _stable_mtime(members)
-                        os.utime(_windows_io_path(archive_path), (stable_mtime, stable_mtime))
-                        os.utime(_windows_io_path(inventory_path), (stable_mtime, stable_mtime))
+                        _finish_archive(staged_archive_path, archive_path, inventory_path, group, members)
                         archive_count += 1
                         inventory_count += 1
                 archived = {member.path for members in member_map.values() for member in members}
@@ -1125,7 +1121,10 @@ def _native_tar_command(
 
 
 def _validate_archive_member(member: FileSnapshot) -> None:
-    current = member.path.stat(follow_symlinks=False)
+    try:
+        current = os.stat(_windows_io_path(member.path), follow_symlinks=False)
+    except OSError as exc:
+        raise RuntimeError(f"Archive member changed while packaging: {member.path} ({exc.strerror or exc})") from exc
     if _is_reparse(current) or not stat_module.S_ISREG(current.st_mode):
         raise RuntimeError(f"Archive member is no longer a regular file: {member.path}")
     if current.st_size != member.size or current.st_mtime_ns != member.modified_ns:
@@ -1152,6 +1151,17 @@ def _stop_native_tar(process: subprocess.Popen[str]) -> None:
         raise RuntimeError("Native tar.exe did not stop after cancellation.") from exc
 
 
+def _finish_archive(
+    staged: Path, archive_path: Path, inventory_path: Path, group: ArchiveGroupPlan, members: list[FileSnapshot]
+) -> None:
+    """Give a built archive its name, inventory and date. Something may hold a new file open for a moment."""
+    _retry_while_busy(lambda: os.replace(_windows_io_path(staged), _windows_io_path(archive_path)))
+    _write_inventory(inventory_path, group, members)
+    stable_mtime = _stable_mtime(members)
+    for path in (archive_path, inventory_path):
+        _retry_while_busy(lambda: os.utime(_windows_io_path(path), (stable_mtime, stable_mtime)))
+
+
 def _write_inventory(destination: Path, group: ArchiveGroupPlan, members: list[FileSnapshot]) -> None:
     with open(_windows_io_path(destination), "w", encoding="utf-8", newline="\n") as inventory:
         inventory.write(_inventory_text(group, members))
@@ -1168,14 +1178,18 @@ def _inventory_text(group: ArchiveGroupPlan, members: list[FileSnapshot]) -> str
     lines.append(f"# files: {len(members)}")
     lines.append("filename\tbytes\tmodified_utc")
     for member in members:
-        modified = datetime.fromtimestamp(member.modified_ns / 1_000_000_000, timezone.utc)
-        lines.append(f"{member.path.name}\t{member.size}\t{modified.isoformat()}")
+        modified = utc_from_ns(member.modified_ns)
+        lines.append(f"{member.path.name}\t{member.size}\t{modified.isoformat() if modified else 'unknown'}")
     return "".join(f"{line}\n" for line in lines)
 
 
 def _stable_mtime(members: list[FileSnapshot]) -> float:
-    """Archive and inventory mtime: the newest member's, so it is reproducible."""
-    return max(item.modified_ns for item in members) / 1_000_000_000
+    """Archive and inventory mtime: the newest member's, so it is reproducible.
+
+    Never before 1970: Windows ignores a request to set the date 1601, which
+    damaged files can have, so the archive would keep the time it was built.
+    """
+    return max(0, max(item.modified_ns for item in members)) / 1_000_000_000
 
 
 def _windows_io_path(path: str | Path) -> str:

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from PySide6.QtCore import QAbstractTableModel, QModelIndex, QSortFilterProxyModel, Qt, Signal
+from PySide6.QtCore import QAbstractTableModel, QModelIndex, Qt, Signal
 from PySide6.QtGui import QBrush, QColor, QFont, QPalette
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -51,7 +51,6 @@ HEADERS = [
     "Modified on QRIScloud",
     "Note",
 ]
-SORT_ROLE = Qt.UserRole + 1
 
 # Only the Action cell is coloured, like a label: whole-row tints made every
 # ticked row look selected. Text is forced dark so it stays readable in dark mode.
@@ -123,6 +122,11 @@ def _archive_label(item: SyncItem) -> str:
     return f"\U0001F4E6 {folder}  — {archive.member_count:,} {archive.category} files → {names}"
 
 
+# Built once: Qt asks for the flags of every cell when all rows are selected.
+CELL_FLAGS = Qt.ItemIsEnabled | Qt.ItemIsSelectable
+TICK_FLAGS = CELL_FLAGS | Qt.ItemIsUserCheckable
+
+
 class SyncTableModel(QAbstractTableModel):
     changed = Signal()
 
@@ -144,10 +148,9 @@ class SyncTableModel(QAbstractTableModel):
         return None
 
     def flags(self, index):
-        base = Qt.ItemIsEnabled | Qt.ItemIsSelectable
-        if index.column() == COL_TICK:
-            return base | Qt.ItemIsUserCheckable
-        return base
+        if not index.isValid():
+            return Qt.NoItemFlags
+        return TICK_FLAGS if index.column() == COL_TICK else CELL_FLAGS
 
     def data(self, index, role=Qt.DisplayRole):
         if not index.isValid():
@@ -158,8 +161,6 @@ class SyncTableModel(QAbstractTableModel):
             return Qt.Checked if item.checked else Qt.Unchecked
         if role == Qt.DisplayRole:
             return self._display(item, column)
-        if role == SORT_ROLE:
-            return self._sort_value(item, column)
         if role == Qt.BackgroundRole:
             if column == COL_ACTION:
                 return QBrush(self._action_colours(item)[0])
@@ -235,7 +236,7 @@ class SyncTableModel(QAbstractTableModel):
             return ("On tape · " if item.remote and item.remote.on_tape else "") + item.status.value
         return ""
 
-    def _sort_value(self, item: SyncItem, column: int):
+    def sort_value(self, item: SyncItem, column: int):
         if column == COL_TICK:
             return int(item.checked)
         if column == COL_LOCAL_SIZE:
@@ -316,42 +317,104 @@ def shows(show: str, item: SyncItem) -> bool:
     return True
 
 
-class SyncFilterProxy(QSortFilterProxyModel):
-    def __init__(self, parent=None) -> None:
+class SyncFilterProxy(QAbstractTableModel):
+    """The rows of a SyncTableModel that the filters let through, in sorted order.
+
+    Not a QSortFilterProxyModel: that asks Python twice for every comparison,
+    which froze the window for 15 s with 20,000 rows. Edits do not move or
+    hide rows; filters and sorting apply when chosen.
+    """
+
+    def __init__(self, source: SyncTableModel, parent=None) -> None:
         super().__init__(parent)
+        self.source = source
         self.text = ""
         self.ticked_only = False
         self.show_choice = SHOW_ALL
-        self.setSortRole(SORT_ROLE)
-        # Edits do not move or hide rows; filters and sorting apply when chosen.
-        self.setDynamicSortFilter(False)
+        self.sort_column = COL_NAME
+        self.sort_order = Qt.AscendingOrder
+        self.source_rows = self._wanted_rows()  # source row of each shown row
+        source.dataChanged.connect(self._source_changed)
+        source.modelAboutToBeReset.connect(self.beginResetModel)
+        source.modelReset.connect(self._source_reset)
 
     def set_text(self, text: str) -> None:
-        self._refilter(lambda: setattr(self, "text", text.casefold().strip()))
+        self.text = text.casefold().strip()
+        self._rearrange()
 
     def set_ticked_only(self, enabled: bool) -> None:
-        self._refilter(lambda: setattr(self, "ticked_only", enabled))
+        self.ticked_only = enabled
+        self._rearrange()
 
     def set_show(self, show: str) -> None:
-        self._refilter(lambda: setattr(self, "show_choice", show))
+        self.show_choice = show
+        self._rearrange()
 
-    def _refilter(self, change) -> None:
-        # Qt 6.9+ replaced invalidateFilter() with begin/endFilterChange().
-        if hasattr(self, "beginFilterChange"):
-            self.beginFilterChange()
-            change()
-            self.endFilterChange()
-        else:
-            change()
-            self.invalidateFilter()
+    def sort(self, column: int, order=Qt.AscendingOrder) -> None:
+        self.sort_column, self.sort_order = column, order
+        self._rearrange()
 
-    def filterAcceptsRow(self, source_row, source_parent) -> bool:  # noqa: N802
-        item = self.sourceModel().plan.items[source_row]
+    def mapToSource(self, index) -> QModelIndex:  # noqa: N802
+        return self.source.index(self.source_rows[index.row()], index.column()) if index.isValid() else QModelIndex()
+
+    def _shows(self, item: SyncItem) -> bool:
         if self.ticked_only and not item.checked:
             return False
         if not shows(self.show_choice, item):
             return False
         return not self.text or self.text in item.path.casefold()
+
+    def _wanted_rows(self) -> list[int]:
+        items = self.source.plan.items
+        rows = [row for row, item in enumerate(items) if self._shows(item)]
+        if 0 <= self.sort_column < len(HEADERS):
+            rows.sort(
+                key=lambda row: self.source.sort_value(items[row], self.sort_column),
+                reverse=self.sort_order == Qt.DescendingOrder,
+            )
+        return rows
+
+    def _rearrange(self) -> None:
+        """Filter and sort again; the selection follows its rows, and leaves with the hidden ones."""
+        self.layoutAboutToBeChanged.emit()
+        before = self.persistentIndexList()
+        sources = [self.source_rows[index.row()] for index in before]
+        self.source_rows = self._wanted_rows()
+        if before:
+            shown = {source: row for row, source in enumerate(self.source_rows)}
+            self.changePersistentIndexList(before, [
+                self.index(shown[source], index.column()) if source in shown else QModelIndex()
+                for source, index in zip(sources, before)
+            ])
+        self.layoutChanged.emit()
+
+    def _source_reset(self) -> None:
+        self.source_rows = self._wanted_rows()
+        self.endResetModel()
+
+    def _source_changed(self, *_range) -> None:
+        if self.source_rows:
+            self.dataChanged.emit(self.index(0, 0), self.index(len(self.source_rows) - 1, len(HEADERS) - 1))
+
+    # --- Qt model API -------------------------------------------------------
+
+    def rowCount(self, parent=QModelIndex()) -> int:  # noqa: N802
+        return 0 if parent.isValid() else len(self.source_rows)
+
+    def columnCount(self, parent=QModelIndex()) -> int:  # noqa: N802
+        return self.source.columnCount(parent)
+
+    def headerData(self, section, orientation, role=Qt.DisplayRole):  # noqa: N802
+        return self.source.headerData(section, orientation, role)
+
+    def flags(self, index):
+        return self.source.flags(index)
+
+    def data(self, index, role=Qt.DisplayRole):
+        return self.source.data(self.mapToSource(index), role)
+
+    def setData(self, index, value, role=Qt.EditRole):  # noqa: N802
+        return self.source.setData(self.mapToSource(index), value, role)
 
 
 class SynchronizeDialog(QDialog):
@@ -400,8 +463,7 @@ class SynchronizeDialog(QDialog):
         layout.addLayout(self._filter_row())
 
         self.model = SyncTableModel(plan, self)
-        self.proxy = SyncFilterProxy(self)
-        self.proxy.setSourceModel(self.model)
+        self.proxy = SyncFilterProxy(self.model, self)
         self.table = QTableView()
         self.table.setModel(self.proxy)
         self.table.setSortingEnabled(True)
@@ -648,7 +710,7 @@ class SynchronizeDialog(QDialog):
 
     def _bulk(self, *, checked: bool | None = None, direction: str | None = None, all_rows: bool = False) -> None:
         if all_rows:
-            rows = [self.proxy.mapToSource(self.proxy.index(row, 0)).row() for row in range(self.proxy.rowCount())]
+            rows = list(self.proxy.source_rows)
             if checked:
                 # Never tick a whole archive download, or an archive that would lose files, in bulk.
                 rows = [row for row in rows if self.plan.items[row].status not in NOT_TICKED_BY_TICK_ALL]
