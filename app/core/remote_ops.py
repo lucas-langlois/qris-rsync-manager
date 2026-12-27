@@ -155,7 +155,9 @@ def build_remote_delete_command(
 
 
 def clean_remote_path(remote_path: str) -> str:
-    raw = remote_path.strip()
+    # Only the start is trimmed: a name may end in a space or "\r", and without
+    # it the path is another item. The GUI trims what people type.
+    raw = remote_path.lstrip()
     if any(part in {".", ".."} for part in raw.split("/")):
         raise ValueError("Remote path must not contain '.' or '..' components.")
     if raw == "/":

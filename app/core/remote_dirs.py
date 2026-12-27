@@ -232,7 +232,7 @@ def build_find_remote_dirs_command(
 
 
 def _clean_remote_path(remote_path: str) -> str:
-    clean = remote_path.strip()
+    clean = remote_path.lstrip()  # Never the end: a name may end in a space or "\r".
     if not clean:
         raise ValueError("Remote path is required.")
     if not clean.startswith("/"):

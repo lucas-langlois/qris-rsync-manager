@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
     QTableWidgetItem,
     QVBoxLayout,
 )
+from app.gui.path_bar import remote_folder_text
 from app.gui.worker_thread import run_when_started
 
 from app.core.askpass import build_askpass_environment, scrub_askpass_environment, ssh_key_was_rejected
@@ -131,7 +132,7 @@ class RemoteBrowserDialog(QDialog):
         self.profile = profile
         self.ssh_path = ssh_path
         self.passphrase = passphrase
-        self.selected_path = start_path.strip() or profile.remote_path
+        self.selected_path = start_path.lstrip() or profile.remote_path
         self._thread: QThread | None = None
         self._pending_path: str | None = None
         self._pending_force = False
@@ -189,7 +190,7 @@ class RemoteBrowserDialog(QDialog):
         self.path_edit.returnPressed.connect(lambda: self.refresh(force=True))
 
     def refresh(self, force: bool = False) -> None:
-        requested_path = self.path_edit.text().strip().rstrip("/") or "/"
+        requested_path = remote_folder_text(self.path_edit)
         if self._thread:
             self._pending_path = requested_path
             self._pending_force = self._pending_force or force
@@ -210,7 +211,7 @@ class RemoteBrowserDialog(QDialog):
             self._populate_table(cached)
             self.status_label.setText(f"Showing cached {requested_path}. Use Refresh to reload.")
             return
-        path = self.path_edit.text().strip()
+        path = remote_folder_text(self.path_edit) if self.path_edit.text().strip() else ""
         try:
             attempts = [
                 (
@@ -249,7 +250,7 @@ class RemoteBrowserDialog(QDialog):
         if not isinstance(worker, RemoteListWorker):
             return
         try:
-            current_path = self.path_edit.text().strip().rstrip("/") or "/"
+            current_path = remote_folder_text(self.path_edit)
             if current_path != worker.cache_path:
                 return
             if error:
@@ -328,11 +329,11 @@ class RemoteBrowserDialog(QDialog):
         if item and item.data(Qt.UserRole + 1):
             self.selected_path = str(item.data(Qt.UserRole))
         else:
-            self.selected_path = self.path_edit.text().strip().rstrip("/") or "/"
+            self.selected_path = remote_folder_text(self.path_edit)
         self.accept()
 
     def go_up(self) -> None:
-        current = self.path_edit.text().strip().rstrip("/") or "/"
+        current = remote_folder_text(self.path_edit)
         if current == "/":
             return
         parent = current.rsplit("/", 1)[0] or "/"

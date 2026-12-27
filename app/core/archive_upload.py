@@ -7,6 +7,7 @@ import shutil
 import stat as stat_module
 import subprocess
 import sys
+import tarfile
 import tempfile
 import time
 import uuid
@@ -50,6 +51,8 @@ NATIVE_TAR_BLOCKING_FACTOR = 2048
 NATIVE_TAR_POLL_SECONDS = 0.2
 NATIVE_TAR_STOP_SECONDS = 5.0
 NATIVE_TAR_COMMAND_LIMIT = 30_000
+NATIVE_TAR_MAX_PATH = 248  # The classic limit for a folder; a file may be a little longer.
+PYTHON_TAR_READ_AHEAD_FILES = 900
 # Before each tar command, its small members are read by several readers at
 # once, so tar finds them in the Windows file cache. tar reads one file at a
 # time, and opening each small file on a hard disk or a share is slow. With
@@ -853,8 +856,128 @@ def _write_tar(
     for member in members:
         _raise_if_cancelled(cancel_event)
         _validate_archive_member(member)
-    commands = _native_tar_commands(tar_path, destination, source_folder, members)
     progress_name = display_name or destination.name
+    try:
+        if _tar_exe_can_take(destination, source_folder, members):
+            _run_native_tar(destination, source_folder, members, cancel_event, progress_callback, tar_path, progress_name)
+        else:
+            _write_python_tar(destination, source_folder, members, cancel_event, progress_callback, progress_name)
+        _check_archive_members(destination, members, cancel_event)
+        for member in members:
+            _validate_archive_member(member)
+        _emit(progress_callback, f"Archived {len(members):,} files into {progress_name}")
+    except Exception:
+        try:
+            os.unlink(_windows_io_path(destination))
+        except FileNotFoundError:
+            pass
+        raise
+
+
+def _tar_exe_can_take(destination: Path, source_folder: Path, members: list[FileSnapshot]) -> bool:
+    """Whether tar.exe reads every path of this archive as the file that is meant.
+
+    Windows' tar.exe turns its arguments into the old Windows character set:
+    "α1.jpg" became "a1.jpg" and unknown letters became "?", a wildcard, with
+    exit code 0. It takes "@name" and "-Cname" as commands even after "--", and
+    cannot enter a folder beyond the classic path limit (28 Dec 2026).
+    """
+    return (
+        str(destination).isascii()
+        and str(source_folder).isascii()
+        and all(
+            member.path.name.isascii()
+            and not member.path.name.startswith(("@", "-"))
+            and len(str(member.path)) < NATIVE_TAR_MAX_PATH
+            for member in members
+        )
+    )
+
+
+def _write_python_tar(
+    destination: Path,
+    source_folder: Path,
+    members: list[FileSnapshot],
+    cancel_event: CancelSignal | None,
+    progress_callback: BuildProgressCallback | None,
+    progress_name: str,
+) -> None:
+    """Build the archive without tar.exe, for names and paths it cannot take."""
+    total_bytes = max(1, sum(member.size for member in members))
+    written = 0
+    last_report = 0.0
+    last_percent = -5
+
+    class Source:
+        """A member being read: Stop and the progress line also work inside a big file."""
+
+        def __init__(self, handle) -> None:
+            self.handle = handle
+
+        def read(self, size: int = -1) -> bytes:
+            nonlocal written, last_report, last_percent
+            _raise_if_cancelled(cancel_event)
+            data = self.handle.read(size)
+            written += len(data)
+            percent = min(99, int(written * 100 / total_bytes))
+            now = time.monotonic()
+            if now - last_report >= 2.0 and percent >= last_percent + 5:
+                last_report, last_percent = now, percent
+                _emit(progress_callback, f"Creating {progress_name}: approximately {percent}% written")
+            return data
+
+    try:
+        # dereference: a hard link is stored as a file of its own.
+        with tarfile.open(
+            _windows_io_path(destination), "w", format=tarfile.PAX_FORMAT, dereference=True, copybufsize=1_048_576
+        ) as archive:
+            for start in range(0, len(members), PYTHON_TAR_READ_AHEAD_FILES):
+                chunk = members[start:start + PYTHON_TAR_READ_AHEAD_FILES]
+                small = [member.path.name for member in chunk if member.size <= READ_AHEAD_MAX_FILE_BYTES]
+                _read_ahead(source_folder, small, cancel_event)
+                for member in chunk:
+                    _raise_if_cancelled(cancel_event)
+                    with open(_windows_io_path(member.path), "rb") as handle:
+                        archive.addfile(archive.gettarinfo(arcname=member.path.name, fileobj=handle), Source(handle))
+                    archive.members.clear()  # Kept only for reading back: hundreds of MB for a big folder.
+    except (OSError, tarfile.TarError) as exc:
+        raise RuntimeError(f"Could not create {progress_name}: {exc}") from exc
+
+
+def _check_archive_members(destination: Path, members: list[FileSnapshot], cancel_event: CancelSignal | None) -> None:
+    """Refuse an archive that does not hold exactly *members*, whatever tar said.
+
+    The receipt and Synchronise trust the inventory, so a file missing here
+    would never be noticed. Only the headers are read, not the data.
+    """
+    try:
+        with tarfile.open(_windows_io_path(destination), "r:") as archive:
+            for member in members:
+                _raise_if_cancelled(cancel_event)
+                found = archive.next()
+                archive.members.clear()
+                # tar.exe stores a hard link to an earlier member as a link, without a size.
+                if found is None or found.name != member.path.name or (not found.islnk() and found.size != member.size):
+                    raise RuntimeError(
+                        f"The archive does not hold exactly the files of {member.path.parent}: "
+                        f"expected {member.path.name}, found {found.name if found else 'the end'}."
+                    )
+            if archive.next() is not None:
+                raise RuntimeError(f"The archive does not hold exactly the files of {members[0].path.parent}: it has more.")
+    except (OSError, tarfile.TarError) as exc:
+        raise RuntimeError(f"The new archive cannot be read back: {exc}") from exc
+
+
+def _run_native_tar(
+    destination: Path,
+    source_folder: Path,
+    members: list[FileSnapshot],
+    cancel_event: CancelSignal | None,
+    progress_callback: BuildProgressCallback | None,
+    tar_path: str,
+    progress_name: str,
+) -> None:
+    commands = _native_tar_commands(tar_path, destination, source_folder, members)
     creationflags = subprocess.CREATE_NO_WINDOW if sys.platform.startswith("win") else 0
     process: subprocess.Popen[str] | None = None
     try:
@@ -916,17 +1039,9 @@ def _write_tar(
                     + (f": {details}" if details else ".")
                 )
             process = None
-        _raise_if_cancelled(cancel_event)
-        for member in members:
-            _validate_archive_member(member)
-        _emit(progress_callback, f"Archived {len(members):,} files into {progress_name}")
     except Exception:
         if process is not None and process.poll() is None:
             _stop_native_tar(process)
-        try:
-            os.unlink(_windows_io_path(destination))
-        except FileNotFoundError:
-            pass
         raise
 
 

@@ -10,7 +10,7 @@ from .remote_dirs import build_remote_ssh_base, is_on_tape
 
 
 def medici_path_for_remote_path(remote_path: str) -> str:
-    clean = remote_path.strip().rstrip("/")
+    clean = remote_path.lstrip().rstrip("/")
     if not clean:
         raise ValueError("Remote path is required.")
     if clean.startswith("/QRISdata/"):
@@ -23,7 +23,7 @@ def medici_path_for_remote_path(remote_path: str) -> str:
 
 
 def recall_file_path_for_remote_path(remote_path: str) -> str:
-    clean = remote_path.strip().rstrip("/")
+    clean = remote_path.lstrip().rstrip("/")
     if not clean:
         raise ValueError("Remote file path is required.")
     if clean.startswith(("/data/", "/QRISdata/", "/RDS/")):

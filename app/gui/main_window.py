@@ -159,7 +159,7 @@ from app.gui.collection_pane import (
     fill_collection_combo,
     sync_collection_combo,
 )
-from app.gui.path_bar import FilterBox, NavigationRow, menu_text
+from app.gui.path_bar import FilterBox, NavigationRow, menu_text, remote_folder_text
 from app.gui.pane_actions import PaneAction, install_pane_actions
 from app.gui.drag_views import (
     LocalMoveTreeView,
@@ -2787,7 +2787,7 @@ class MainWindow(QMainWindow):
             menu.addSeparator()
         if not saved and current.strip():
             menu.addAction(
-                "Add this folder to favourites", lambda: self._toggle_favourite(kind, current.strip(), True)
+                "Add this folder to favourites", lambda: self._toggle_favourite(kind, current.strip() if kind == "local" else current, True)
             )
         if favourites:
             remove = menu.addMenu("Remove a favourite")
@@ -3176,7 +3176,7 @@ class MainWindow(QMainWindow):
         profile = self.current_profile()
         if not profile:
             return
-        requested_path = self.remote_path_edit.text().strip().rstrip("/") or "/"
+        requested_path = remote_folder_text(self.remote_path_edit)
         if self.remote_thread:
             self._pending_remote_path = requested_path
             self._pending_remote_force = self._pending_remote_force or force
@@ -3207,7 +3207,7 @@ class MainWindow(QMainWindow):
                     host,
                     build_list_remote_entries_command(
                         profile_with_host(profile, host),
-                        self.remote_path_edit.text(),
+                        self._remote_transfer_path(),
                         ssh_path=self.detected_ssh,
                         batch_mode=not bool(passphrase),
                     ),
@@ -3263,7 +3263,7 @@ class MainWindow(QMainWindow):
                 profile.username if profile else "",
                 profile.ssh_port if profile else 0,
                 profile.ssh_key_path if profile else "",
-                self.remote_path_edit.text().strip().rstrip("/") or "/",
+                remote_folder_text(self.remote_path_edit),
             )
             if current_context != request_context:
                 if self._pending_remote_path:
@@ -3371,7 +3371,7 @@ class MainWindow(QMainWindow):
         local_root = Path(self.local_folder_edit.text().strip()).expanduser()
         if not self.local_folder_edit.text().strip() or not local_root.is_dir():
             return None
-        base = (self.remote_path_edit.text().strip().rstrip("/") or "") + "/"
+        base = remote_folder_text(self.remote_path_edit).rstrip("/") + "/"
         relative = entry.path[len(base):] if entry.path.startswith(base) else entry.name
         parent = relative.rsplit("/", 1)[0] if "/" in relative else ""
         return local_root.joinpath(*parent.split("/")) if parent else local_root
@@ -3455,8 +3455,12 @@ class MainWindow(QMainWindow):
         elif outcome == TapeStatusDialog.BUNYA_SUBMIT and dialog.created_job and dialog.submit_settings:
             self._submit_bunya_job(dialog.submit_settings, *dialog.created_job)
 
+    def _remote_transfer_path(self) -> str:
+        """The open QRIScloud folder, or "" for an empty field (transfers then use the profile's folder)."""
+        return remote_folder_text(self.remote_path_edit) if self.remote_path_edit.text().strip() else ""
+
     def _navigate_remote_path(self, path: str) -> None:
-        target = path.strip().rstrip("/") or "/"
+        target = path.lstrip().rstrip("/") or "/"
         self.remote_path_edit.setText(target)
         self._sync_remote_collection_combo()
         self._refresh_remote_table()
@@ -3465,7 +3469,7 @@ class MainWindow(QMainWindow):
         return [entry for entry in self._selected_remote_entries() if not entry.is_dir]
 
     def _selected_remote_entries(self) -> list[RemoteEntry]:
-        current_path = self.remote_path_edit.text().strip().rstrip("/")
+        current_path = remote_folder_text(self.remote_path_edit).rstrip("/")
         if self.remote_entries_path != current_path:
             return []
         return selected_remote_entries(self.remote_table, self.remote_entries)
@@ -3481,7 +3485,7 @@ class MainWindow(QMainWindow):
         if side == "left":
             pane = self.collection_pane
             return pane.current_path(), pane.entries_path, list(pane.entries), pane.selected_entries()
-        current = self.remote_path_edit.text().strip().rstrip("/") or "/"
+        current = remote_folder_text(self.remote_path_edit)
         loaded = (self.remote_entries_path or "/") if self.remote_entries_path == current.rstrip("/") else ""
         return current, loaded, list(self.remote_entries), self._selected_remote_entries()
 
@@ -4062,14 +4066,14 @@ class MainWindow(QMainWindow):
         return bool(self._cut_clipboard and self._cut_clipboard[0] == pane)
 
     def _remote_go_up(self) -> None:
-        current = self.remote_path_edit.text().strip().rstrip("/") or "/"
+        current = remote_folder_text(self.remote_path_edit)
         if current == "/":
             return
         parent = current.rsplit("/", 1)[0] or "/"
         self._navigate_remote_path(parent)
 
     def _visible_remote_file_list(self) -> Path | None:
-        current_path = self.remote_path_edit.text().strip().rstrip("/")
+        current_path = remote_folder_text(self.remote_path_edit).rstrip("/")
         if not self.remote_entries or self.remote_entries_path != current_path:
             return None
         files = [entry.name for entry in self.remote_entries if not entry.is_dir]
@@ -4081,7 +4085,7 @@ class MainWindow(QMainWindow):
         return path
 
     def _visible_remote_file_paths(self) -> list[str]:
-        current_path = self.remote_path_edit.text().strip().rstrip("/")
+        current_path = remote_folder_text(self.remote_path_edit).rstrip("/")
         if not self.remote_entries or self.remote_entries_path != current_path:
             return []
         return [entry.path for entry in self.remote_entries if not entry.is_dir]
@@ -4102,7 +4106,7 @@ class MainWindow(QMainWindow):
         Files picked inside an expanded subfolder keep their subfolder, so
         they download into the matching local subfolder.
         """
-        base = (self.remote_path_edit.text().strip().rstrip("/") or "") + "/"
+        base = remote_folder_text(self.remote_path_edit).rstrip("/") + "/"
         names = [entry.path[len(base):] if entry.path.startswith(base) else entry.name for entry in entries]
         path = new_log_file("download_selected_files").with_suffix(".txt")
         write_rsync_file_list(path, names)
@@ -4117,7 +4121,7 @@ class MainWindow(QMainWindow):
             self._show_errors(errors)
             return
         try:
-            medici_path = medici_path_for_remote_path(self.remote_path_edit.text())
+            medici_path = medici_path_for_remote_path(remote_folder_text(self.remote_path_edit))
         except ValueError as exc:
             self._show_errors([str(exc)])
             return
@@ -4158,7 +4162,7 @@ class MainWindow(QMainWindow):
         if errors:
             self._show_errors(errors)
             return
-        current = self.remote_path_edit.text().strip().rstrip("/")
+        current = remote_folder_text(self.remote_path_edit).rstrip("/")
         selected = self._selected_remote_entries()
         paths = [entry.path for entry in selected] or [current]
         try:
@@ -4295,7 +4299,7 @@ class MainWindow(QMainWindow):
     ) -> None:
         """Compare the open (or given) folders, then open Synchronise with *mode* (both ways, send or get) preset."""
         local_folder = local_folder or self.local_folder_edit.text()
-        remote_path = remote_path or self.remote_path_edit.text()
+        remote_path = remote_path or self._remote_transfer_path()
         if mode is not None:
             self._sync_mode = mode
         profile = self.current_profile()
@@ -4674,7 +4678,7 @@ class MainWindow(QMainWindow):
         if self.remote_thread or self.collection_pane.is_busy():
             QMessageBox.information(self, "Operation running", "Wait for the remote listing to finish.")
             return
-        right_path = self.remote_path_edit.text().strip().rstrip("/") or "/"
+        right_path = remote_folder_text(self.remote_path_edit)
         left_path = self.collection_pane.current_path()
         if self.remote_entries_path != right_path or self.collection_pane.entries_path != left_path:
             self._show_errors(["Load both panes first, so the app has confirmed both folders exist and are accessible."])
@@ -4805,7 +4809,7 @@ class MainWindow(QMainWindow):
         selected_local_file = selected_local_files[0] if len(selected_local_files) == 1 else None
         selected_remote_file = selected_remote_files[0] if len(selected_remote_files) == 1 else None
         local_transfer_path = str(selected_local_file) if selected_local_file else self.local_folder_edit.text()
-        remote_transfer_path = selected_remote_file.path if selected_remote_file else self.remote_path_edit.text()
+        remote_transfer_path = selected_remote_file.path if selected_remote_file else self._remote_transfer_path()
         errors = self._profile_errors(profile, require_rsync=True)
         errors.extend(validate_transfer_inputs(profile, local_transfer_path, remote_transfer_path, direction=direction))
         if errors:
@@ -5071,7 +5075,7 @@ class MainWindow(QMainWindow):
         remote_path: str | None = None,
     ) -> None:
         local_path = local_path or self.local_folder_edit.text()
-        remote_path = remote_path or self.remote_path_edit.text()
+        remote_path = remote_path or self._remote_transfer_path()
         selected_paths = selected_local_paths or []
 
         def continue_upload(worker: object, code: int) -> None:

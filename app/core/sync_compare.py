@@ -25,7 +25,7 @@ from .paths import (
     is_link_or_junction,
     path_for_rsync,
     remote_name_as_windows,
-    windows_name_for_rsync,
+    rsync_list_entry,
 )
 from .profiles import Profile
 from .receipts import RECEIPT_DIR_NAME
@@ -345,6 +345,9 @@ class SyncStatus(str, Enum):
     REMOTE_ARCHIVE = "Archive only on QRIScloud"
     # Some parts are missing or have no inventory yet, and none differs: an upload was cut off.
     ARCHIVE_UNFINISHED = "Archive upload not finished"
+    # Windows has one file where QRIScloud can have several, so a download would replace the file here.
+    CASE_DIFFERS = "Name differs only in capitals"
+    CASE_DUPLICATE = "Second name, differs only in capitals"
 
 
 @dataclass
@@ -378,18 +381,27 @@ class SyncItem:
             SyncStatus.ARCHIVE_UNFINISHED,
         ):
             return (UPLOAD,)
-        if self.status in (SyncStatus.REMOTE_ONLY, SyncStatus.REMOTE_ARCHIVE):
+        if self.status in (SyncStatus.REMOTE_ONLY, SyncStatus.REMOTE_ARCHIVE, SyncStatus.CASE_DUPLICATE):
             return (DOWNLOAD,)
         return (UPLOAD, DOWNLOAD)
 
     @property
     def replaces_existing(self) -> bool:
         """True when the transfer overwrites a file that exists on the other side."""
+        if self.status == SyncStatus.CASE_DIFFERS and self.direction == UPLOAD:
+            return False  # QRIScloud keeps both names.
         return self.local is not None and self.remote is not None
 
     @property
     def replaces_newer(self) -> bool:
         """True when the chosen direction overwrites the newer copy."""
+        if self.status in (SyncStatus.CASE_DIFFERS, SyncStatus.CASE_DUPLICATE):
+            return (
+                self.direction == DOWNLOAD
+                and self.local is not None
+                and self.remote is not None
+                and self.local.modified_timestamp > self.remote.modified_timestamp + MTIME_TOLERANCE_SECONDS
+            )
         return (self.direction == UPLOAD and self.status == SyncStatus.REMOTE_NEWER) or (
             self.direction == DOWNLOAD and self.status == SyncStatus.LOCAL_NEWER
         )
@@ -435,7 +447,7 @@ def default_action(status: SyncStatus, mode: str) -> tuple[str, bool]:
         return UPLOAD, uploads
     if status == SyncStatus.REMOTE_ONLY:
         return DOWNLOAD, downloads
-    if status == SyncStatus.REMOTE_ARCHIVE:
+    if status in (SyncStatus.REMOTE_ARCHIVE, SyncStatus.CASE_DUPLICATE):
         return DOWNLOAD, False
     if status in (SyncStatus.ARCHIVE_CHANGED, SyncStatus.ARCHIVE_SHRUNK):
         # Sending rebuilds the archive from the files here and replaces the one on
@@ -445,7 +457,7 @@ def default_action(status: SyncStatus, mode: str) -> tuple[str, bool]:
         return (UPLOAD, True) if uploads else (DOWNLOAD, False)
     if status == SyncStatus.REMOTE_NEWER:
         return (DOWNLOAD, True) if downloads else (UPLOAD, False)
-    # Same time, different size: no safe default, so let the user decide.
+    # Same time but different size, or the same name in other capitals: no safe default.
     return (DOWNLOAD if mode == MODE_DOWNLOAD else UPLOAD), False
 
 
@@ -537,8 +549,40 @@ def build_sync_plan(
             status = SyncStatus.ARCHIVE_NEW
         items.append(SyncItem(path=archive.relative_folder, status=status, archive=archive))
 
+    # QRIScloud names that Windows cannot tell from another one.
+    case_rows: set[str] = set()
+    for local_path, remote_paths in _windows_name_clashes(local, remote, archive_files):
+        local_record = local.get(local_path) if local_path is not None else None
+        paired = (
+            len(remote_paths) == 1
+            and local_path is not None
+            and local_path not in remote
+            and local_path not in archived_members
+            and local_path not in from_archive
+        )
+        case_rows.update(remote_paths)
+        if paired:
+            case_rows.add(local_path)
+        for path in remote_paths:
+            remote_record = remote[path]
+            if (
+                local_record is not None
+                and local_record.size == remote_record.size
+                and abs(local_record.modified_timestamp - remote_record.modified_timestamp) <= mtime_tolerance_seconds
+            ):
+                identical_files += paired
+                continue
+            items.append(
+                SyncItem(
+                    path=local_path if paired else path,
+                    status=SyncStatus.CASE_DIFFERS if paired else SyncStatus.CASE_DUPLICATE,
+                    local=local_record,
+                    remote=remote_record,
+                )
+            )
+
     for path in sorted(set(local) | set(remote), key=str.casefold):
-        if path in archived_members or path in archive_files:
+        if path in archived_members or path in archive_files or path in case_rows:
             continue
         local_record = local.get(path)
         remote_record = remote.get(path)
@@ -565,6 +609,27 @@ def build_sync_plan(
     plan = SyncPlan(items, identical_files, identical_archives, from_archive_files)
     plan.apply_mode(mode)
     return plan
+
+
+def _windows_name_clashes(
+    local: dict[str, FileRecord], remote: dict[str, FileRecord], skip: set[str]
+) -> Iterable[tuple[str | None, list[str]]]:
+    """QRIScloud files whose name here is taken by a differently spelled one.
+
+    Gives the local path (None when there is none) and the QRIScloud paths,
+    never one that is spelled as it is here. ``normcase`` follows Windows'
+    own rules, unlike ``casefold``, which makes "ß" and "ss" the same.
+    """
+    by_name: dict[str, list[str]] = {}
+    for path in sorted(remote):
+        if path not in local and path not in skip:
+            by_name.setdefault(os.path.normcase(path), []).append(path)
+    if not by_name:
+        return
+    local_paths = {key: path for path in local if (key := os.path.normcase(path)) in by_name}
+    for key, paths in by_name.items():
+        if key in local_paths or len(paths) > 1:
+            yield local_paths.get(key), paths
 
 
 _PART_SUFFIX = re.compile(r"(\.part\d+)?\.tar$", re.IGNORECASE)
@@ -626,7 +691,7 @@ def write_files_from(records: list[FileRecord], name: str = "sync_selection") ->
             temporary_path = Path(handle.name)
             # NUL-separated for --from0: a name may hold a carriage return.
             for record in records:
-                handle.write(windows_name_for_rsync(record.relative_path).encode("utf-8") + b"\0")
+                handle.write(rsync_list_entry(record.relative_path))
             handle.flush()
             os.fsync(handle.fileno())
         temporary_path.replace(path)
@@ -641,7 +706,7 @@ def files_from_argument(path: str | Path, rsync_path: str) -> str:
 
 
 def _clean_remote_path(remote_path: str) -> str:
-    clean = remote_path.strip()
+    clean = remote_path.lstrip()  # Never the end: a name may end in a space or "\r".
     if not clean:
         raise ValueError("Remote path is required.")
     if not clean.startswith("/"):

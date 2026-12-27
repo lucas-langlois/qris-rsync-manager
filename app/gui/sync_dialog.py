@@ -73,6 +73,14 @@ STATUS_HELP = {
     SyncStatus.LOCAL_NEWER: "This computer has a newer copy.",
     SyncStatus.REMOTE_NEWER: "QRIScloud has a newer copy.",
     SyncStatus.CONFLICT: "Same time but different size. Check which one you want.",
+    SyncStatus.CASE_DIFFERS: (
+        "The same name with other capitals. Windows treats both as one file, so downloading replaces the file "
+        "here. QRIScloud keeps both names, so uploading adds a second file there."
+    ),
+    SyncStatus.CASE_DUPLICATE: (
+        "QRIScloud has more than one file with this name, in different capitals. Windows can hold only one of "
+        "them, so downloading this one replaces the file here."
+    ),
     SyncStatus.ARCHIVE_NEW: "Many files of one type: uploaded as one .tar archive.",
     SyncStatus.ARCHIVE_CHANGED: (
         "This folder differs from its archive on QRIScloud. Sending rebuilds the archive from exactly the "
@@ -92,8 +100,9 @@ STATUS_HELP = {
 
 # Rows that need a person's decision: they start unticked and Tick all leaves them alone.
 REPLACES_ARCHIVE = (SyncStatus.ARCHIVE_CHANGED, SyncStatus.ARCHIVE_SHRUNK)
-NEEDS_DECISION = (SyncStatus.CONFLICT, *REPLACES_ARCHIVE)
-NOT_TICKED_BY_TICK_ALL = (*REPLACES_ARCHIVE, SyncStatus.REMOTE_ARCHIVE)
+CASE_CLASH = (SyncStatus.CASE_DIFFERS, SyncStatus.CASE_DUPLICATE)
+NEEDS_DECISION = (SyncStatus.CONFLICT, *REPLACES_ARCHIVE, *CASE_CLASH)
+NOT_TICKED_BY_TICK_ALL = (*REPLACES_ARCHIVE, SyncStatus.REMOTE_ARCHIVE, *CASE_CLASH)
 REPLACE_WORD = "REPLACE"
 
 
@@ -203,6 +212,8 @@ class SyncTableModel(QAbstractTableModel):
 
     def _display(self, item: SyncItem, column: int) -> str:
         if column == COL_NAME:
+            if item.status == SyncStatus.CASE_DIFFERS:
+                return f"{item.path}  (on QRIScloud: {item.remote.relative_path})"
             return _archive_label(item) if item.is_archive else item.path
         if column == COL_LOCAL_SIZE:
             if item.is_archive:

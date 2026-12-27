@@ -68,6 +68,17 @@ def windows_name_for_rsync(name: str) -> str:
     return name.translate(_TO_RSYNC_NAME)
 
 
+def rsync_list_entry(name: str) -> bytes:
+    """One *name* for an rsync ``--files-from`` list, ending in NUL (use with ``--from0``).
+
+    rsync skips an entry that starts with "#" or ";" as a comment, even with
+    ``--from0``, and still exits 0. "./" in front prevents that and changes
+    nothing else: ``%n`` prints the plain name (checked with rsync 3.4.2).
+    """
+    entry = windows_name_for_rsync(name)
+    return (("./" + entry) if entry.startswith(("#", ";")) else entry).encode("utf-8") + b"\0"
+
+
 def write_rsync_file_list(path: str | Path, names) -> Path:
     """Write an rsync ``--files-from`` list, NUL-separated (use with ``--from0``).
 
@@ -77,7 +88,7 @@ def write_rsync_file_list(path: str | Path, names) -> Path:
     target = Path(path)
     with target.open("wb") as handle:  # streamed: a list can hold over a million names
         for name in names:
-            handle.write(windows_name_for_rsync(name).encode("utf-8") + b"\0")
+            handle.write(rsync_list_entry(name))
     return target
 
 

@@ -133,6 +133,16 @@ class _Crumbs(QWidget):
             self.editRequested.emit()
 
 
+def remote_folder_text(edit: QLineEdit) -> str:
+    """The QRIScloud folder in *edit*, without a trailing "/".
+
+    Spaces at the end are dropped only from text someone typed: a folder that
+    was opened may really end in one, and without it the path is another folder.
+    """
+    text = edit.text().strip() if edit.isModified() else edit.text().lstrip()
+    return text.rstrip("/") or "/"
+
+
 class PathBar(QStackedWidget):
     """Shows *edit*'s path as clickable folders, and *edit* itself while typing.
 
