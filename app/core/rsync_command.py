@@ -76,13 +76,13 @@ UPLOAD_ACCESS_OPTIONS = [
 
 def remote_target(profile: Profile, remote_path: str | None = None) -> str:
     clean = profile.normalized()
-    path = _validated_remote_path((remote_path or clean.remote_path).strip() or f"/data/{clean.collection_id}")
+    path = _validated_remote_path((remote_path or clean.remote_path).lstrip() or f"/data/{clean.collection_id}")
     return f"{clean.username}@{clean.host}:{path.rstrip('/')}/"
 
 
 def remote_source(profile: Profile, remote_path: str | None = None, is_file: bool = False) -> str:
     clean = profile.normalized()
-    path = _validated_remote_path((remote_path or clean.remote_path).strip() or f"/data/{clean.collection_id}")
+    path = _validated_remote_path((remote_path or clean.remote_path).lstrip() or f"/data/{clean.collection_id}")
     if is_file:
         return f"{clean.username}@{clean.host}:{path.rstrip('/')}"
     return remote_target(clean, remote_path=path)
@@ -165,7 +165,7 @@ def build_rsync_command(
         # the same size as, or larger than, the source.
         command.append("--no-whole-file")
     effective_remote_path = _validated_remote_path(
-        (remote_path or clean.remote_path).strip() or f"/data/{clean.collection_id}"
+        (remote_path or clean.remote_path).lstrip() or f"/data/{clean.collection_id}"
     )
     if any(character in REMOTE_SHELL_SPECIALS for character in effective_remote_path):
         # Keep normal collection paths compatible with older rsync receivers,

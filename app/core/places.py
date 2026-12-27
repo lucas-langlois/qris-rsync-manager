@@ -121,7 +121,7 @@ def path_segments(path: str, kind: str) -> list[tuple[str, str]]:
     A QRIScloud path starts at its collection: the folder above lists every
     collection and is of no use to most people.
     """
-    path = path.strip()
+    path = path.strip() if kind == "local" else path.lstrip()
     if not path:
         return []
     if kind == "local":

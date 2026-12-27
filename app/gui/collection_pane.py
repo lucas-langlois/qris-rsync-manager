@@ -25,7 +25,7 @@ from app.gui.drag_views import (
     populate_remote_table,
     selected_remote_entries,
 )
-from app.gui.path_bar import FilterBox, NavigationRow
+from app.gui.path_bar import FilterBox, NavigationRow, remote_folder_text
 from app.gui.remote_folder_loader import RemoteFolderLoader
 from app.gui.remote_browser_dialog import RemoteListWorker
 
@@ -191,7 +191,7 @@ class CollectionPane(QGroupBox):
         self.pathChanged.emit()
 
     def current_path(self) -> str:
-        return self.path_edit.text().strip().rstrip("/") or "/"
+        return remote_folder_text(self.path_edit)
 
     def selected_entries(self) -> list[RemoteEntry]:
         if self.entries_path != self.current_path():
@@ -285,7 +285,7 @@ class CollectionPane(QGroupBox):
         self.navigate(current.rsplit("/", 1)[0] or "/")
 
     def navigate(self, path: str) -> None:
-        self.path_edit.setText(path.strip().rstrip("/") or "/")
+        self.path_edit.setText(path.lstrip().rstrip("/") or "/")
         self._path_edited()
         self.refresh()
 

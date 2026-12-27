@@ -410,7 +410,10 @@ displayed folder name under the chosen remote destination.
 Existing individual files already stored remotely are not deleted automatically.
 
 Archive creation prefers Windows' built-in native `tar.exe`, with MSYS2 tar as a
-fallback, for much faster streaming of large media collections. The packaged
+fallback, for much faster streaming of large media collections. Folders with
+names `tar.exe` cannot read correctly, such as Greek or Chinese letters, are
+packed by the app itself. Every new archive is read back and must hold exactly
+the files in its inventory before it is uploaded. The packaged
 build supports long local and UNC paths beyond the traditional Windows
 260-character limit. Packaging progress and failures are recorded in the
 operation log even if rsync has not started.
@@ -558,7 +561,7 @@ Each row's **Action** says what happens to it:
 | --- | --- | --- |
 | **↑ Upload** (green) | Only on this computer, or newer here; 📦 rows upload as a `.tar` archive | Ticked |
 | **↓ Download** (blue) | Only on QRIScloud, or newer there | Ticked |
-| **? Check** (amber) | Same time but a different size | Unticked: you decide |
+| **? Check** (amber) | Same time but a different size, or a name that differs only in capitals (`photo.jpg` and `Photo.JPG` are one file on Windows, two on QRIScloud) | Unticked: you decide |
 | **Skip** (grey) | Unticked: not copied | |
 
 - Tick or untick any row. Click the **Action** cell to swap a file's direction.
