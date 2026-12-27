@@ -647,6 +647,7 @@ class PackagedUploadWorker(QObject, TransferRetryMixin):
 
     # rsync 23 (some files unreadable) and 24 (files vanished, normal on a
     # share in use) still let the archives go up; the final code reports it.
+    # An archive batch ending with them does not stop the later batches either.
     CONTINUE_AFTER_LOOSE_CODES = frozenset({0, 23, 24})
     PARTIAL_TRANSFER_CODE = 23
 
@@ -846,6 +847,7 @@ class PackagedUploadWorker(QObject, TransferRetryMixin):
                 f"{format_bytes(required_temp_bytes([group]))} of temporary space, but only "
                 f"{format_bytes(max(0, batch_plan.room))} can be used in {batch_plan.work_parent}.\n"
             )
+        refused: list[str] = []
         batch_number = 0
         planned_batches = len(queue)
         while queue:
@@ -924,7 +926,7 @@ class PackagedUploadWorker(QObject, TransferRetryMixin):
                     # Hash now: this batch's archives are deleted below.
                     hash_phase_now(self._receipt_plan, self._collector, emit=self._emit, cancel_event=self._cancelled)
                     self._collector = None
-                if code != 0:
+                if code not in self.CONTINUE_AFTER_LOOSE_CODES:
                     if code != 130:
                         # Not kept: nothing reuses a failed batch (Synchronise
                         # rebuilds from the source), and on a shared drive a
@@ -934,6 +936,12 @@ class PackagedUploadWorker(QObject, TransferRetryMixin):
                             "Earlier batches are on QRIScloud. Run Synchronise later to send what is missing.\n"
                         )
                     return code
+                if code != 0:
+                    refused.extend(str(folder.folder) for folder in batch.folders if folder.folder not in changed_now)
+                    self._emit(
+                        f"Archive batch {batch_number}: some archives did not upload (rsync exit code {code}). "
+                        "The later batches continue.\n"
+                    )
             finally:
                 cleanup_error = package.cleanup()
                 if cleanup_error:
@@ -945,6 +953,13 @@ class PackagedUploadWorker(QObject, TransferRetryMixin):
                 + "".join(f"  {folder}\n" for folder in skipped[:20])
                 + "Run Synchronise later to upload them.\n"
             )
+        if refused:
+            self._emit(
+                f"Some archives of these {len(refused):,} folder(s) may not be on QRIScloud (see the messages above):\n"
+                + "".join(f"  {folder}\n" for folder in refused[:20])
+                + "Run Synchronise later to send what is missing.\n"
+            )
+        if skipped or refused:
             return self.PARTIAL_TRANSFER_CODE
         self._emit("All archives were uploaded and the temporary files removed.\n")
         return 0
@@ -5329,11 +5344,16 @@ class MainWindow(QMainWindow):
             for profile, path, subdirectories in remote_cache_invalidations:
                 self.remote_directory_cache.invalidate(profile, path, subdirectories=subdirectories)
         try:
-            self._run_post_worker_refresh(refresh_local, refresh_remote)
-            if cleanup and not self._close_after_stop:
-                cleanup(worker, exit_code)
+            self._run_post_worker_refresh(refresh_local, False)
             if after_finish and not self._close_after_stop:
                 after_finish(worker, exit_code)
+            if self.current_thread is None:
+                self._run_post_worker_refresh(False, refresh_remote)
+            elif refresh_remote:
+                # Something followed on, and only one operation may run: list QRIScloud after it.
+                self.current_refresh_remote = True
+            if cleanup and not self._close_after_stop:
+                cleanup(worker, exit_code)
         finally:
             # In finally, so an error in a follow-up step never leaves the PC kept awake.
             if self.current_thread is None:

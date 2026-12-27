@@ -33,6 +33,7 @@ from app.core.askpass import (
     scrub_askpass_environment,
 )
 from app.core.bunya import BUNYA_HOST, BunyaSettings, build_bunya_submit_command, parse_job_id
+from app.core.login_process import TIMED_OUT, run_login
 from app.core.medici import (
     TapeStatus,
     build_tape_status_command,
@@ -166,7 +167,6 @@ class BunyaSubmitWorker(QObject):
         self.file_list = file_list
         self.ssh_path = ssh_path
         self.job_id: str | None = None
-        self._process: subprocess.Popen[bytes] | None = None
         self._cancelled = threading.Event()
 
     @Slot()
@@ -185,30 +185,20 @@ class BunyaSubmitWorker(QObject):
             f"Connecting to {self.settings.username}@{BUNYA_HOST}. "
             "Approve the Bunya login (key passphrase and MFA) in the window that opens...\n"
         )
-        creationflags = subprocess.CREATE_NO_WINDOW if sys.platform.startswith("win") else 0
         try:
-            process = subprocess.Popen(
+            code, raw = run_login(
                 command,
-                stdin=subprocess.PIPE,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT,
-                shell=False,
-                creationflags=creationflags,
-                env=build_interactive_askpass_environment(self.ssh_path),
+                build_interactive_askpass_environment(self.ssh_path),
+                script_bytes + list_bytes,
+                timeout=self.TIMEOUT_SECONDS,
+                cancel_event=self._cancelled,
             )
         except OSError as exc:
             self.output.emit(f"Could not start ssh: {exc}\n")
             self.finished.emit(1)
             return
-        self._process = process
-        try:
-            raw, _ = process.communicate(script_bytes + list_bytes, timeout=self.TIMEOUT_SECONDS)
-        except subprocess.TimeoutExpired:
-            process.kill()
-            raw, _ = process.communicate()
+        if code == TIMED_OUT:
             self.output.emit("Bunya did not respond within 5 minutes (was the MFA request approved?).\n")
-        finally:
-            self._process = None
         text = raw.decode("utf-8", errors="replace")
         lines = [line for line in text.splitlines() if line.strip() and not line.lstrip().startswith("**")]
         if lines:
@@ -222,14 +212,11 @@ class BunyaSubmitWorker(QObject):
             self.output.emit(f"Submitted Bunya job {self.job_id} in {self.settings.folder}.\n")
             self.finished.emit(0)
         else:
-            self.finished.emit(process.returncode or 1)
+            self.finished.emit(code or 1)
 
     @Slot()
     def cancel(self) -> None:
         self._cancelled.set()
-        process = self._process
-        if process is not None and process.poll() is None:
-            process.terminate()
 
 
 class TapeStatusDialog(QDialog):

@@ -35,6 +35,7 @@ from app.core.askpass import (
     build_interactive_askpass_environment,
     scrub_askpass_environment,
 )
+from app.core.login_process import CANCELLED, run_login
 from app.core.bunya import BunyaJob, BunyaSettings, build_job_status_command, load_jobs, parse_job_status
 from app.core.medici import (
     TapeStatus,
@@ -86,6 +87,8 @@ class JobProgressWorker(QObject):
                     env=env,
                 )
                 self._process = process
+                if self._cancelled.is_set():
+                    process.terminate()
 
                 def feed() -> None:
                     try:
@@ -138,32 +141,23 @@ class BunyaJobStatusWorker(QObject):
         self.settings = settings
         self.job = job
         self.ssh_path = ssh_path
-        self._process: subprocess.Popen[bytes] | None = None
+        self._cancelled = threading.Event()
 
     @Slot()
     def run(self) -> None:
         try:
-            command = build_job_status_command(self.settings, self.job, ssh_path=self.ssh_path)
-            process = subprocess.Popen(
-                command,
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT,
-                shell=False,
-                creationflags=CREATIONFLAGS,
-                env=build_interactive_askpass_environment(self.ssh_path),
+            code, raw = run_login(
+                build_job_status_command(self.settings, self.job, ssh_path=self.ssh_path),
+                build_interactive_askpass_environment(self.ssh_path),
+                timeout=self.TIMEOUT_SECONDS,
+                cancel_event=self._cancelled,
             )
         except (OSError, ValueError) as exc:
             self.finished.emit(None, str(exc))
             return
-        self._process = process
-        try:
-            raw, _ = process.communicate(timeout=self.TIMEOUT_SECONDS)
-        except subprocess.TimeoutExpired:
-            process.kill()
-            raw, _ = process.communicate()
-        finally:
-            self._process = None
+        if code == CANCELLED:
+            self.finished.emit(None, "Cancelled.")
+            return
         text = raw.decode("utf-8", errors="replace")
         if "@@STATE" not in text:
             lines = [line for line in text.splitlines() if line.strip() and not line.lstrip().startswith("**")]
@@ -173,9 +167,7 @@ class BunyaJobStatusWorker(QObject):
 
     @Slot()
     def cancel(self) -> None:
-        process = self._process
-        if process is not None and process.poll() is None:
-            process.terminate()
+        self._cancelled.set()
 
 
 class RecallJobsDialog(QDialog):
@@ -193,6 +185,7 @@ class RecallJobsDialog(QDialog):
         self.jobs = load_jobs()
         self.thread: QThread | None = None
         self.worker: QObject | None = None
+        self._close_result: int | None = None  # set while closing waits for the work to stop
         self.setWindowTitle("Recall jobs on Bunya")
         self.resize(860, 520)
         layout = QVBoxLayout(self)
@@ -271,6 +264,8 @@ class RecallJobsDialog(QDialog):
         self.thread = None
         self.worker = None
         self._update_buttons()
+        if self._close_result is not None:
+            self.done(self._close_result)
 
     # --- actions --------------------------------------------------------------------------
 
@@ -335,11 +330,12 @@ class RecallJobsDialog(QDialog):
             text.append("\nEnd of the job log:\n" + status.log_tail)
         self.result.setPlainText("\n".join(text))
 
-    def closeEvent(self, event) -> None:
-        worker, thread = self.worker, self.thread
-        if worker is not None and hasattr(worker, "cancel"):
-            worker.cancel()
-        if thread is not None:
-            thread.quit()
-            thread.wait(6000)
-        super().closeEvent(event)
+    def done(self, result: int) -> None:
+        """Escape and Close both end here. Close only once the work has stopped:
+        deleting the window while its thread runs ends the whole app."""
+        if self.thread is not None:
+            self._close_result = result
+            self.result.setPlainText("Stopping...")
+            self.worker.cancel()
+            return
+        super().done(result)

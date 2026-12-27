@@ -363,7 +363,9 @@ built, so a multi-TB backup needs little temporary space.
 - **A failed batch.** If a batch still fails after the automatic retries, its
   temporary archives are deleted too, so no hidden copy fills the drive.
   Earlier batches are already on QRIScloud; run **Send** later and it
-  builds and sends what is missing.
+  builds and sends what is missing. If QRIScloud only refused some of a batch's
+  archives (rsync code 23), the later batches still go up and the log lists the
+  folders to check.
 - **Receipts.** Each batch's archives are checksummed for the receipt just
   before they are deleted.
 

@@ -411,7 +411,10 @@ class _MemberModel(QAbstractTableModel):
                 return member.name
             if column == 1:
                 return format_bytes(member.size)
-            return datetime.fromtimestamp(member.modified_ns / 1_000_000_000).strftime("%Y-%m-%d %H:%M")
+            try:
+                return datetime.fromtimestamp(member.modified_ns / 1_000_000_000).strftime("%Y-%m-%d %H:%M")
+            except (OSError, OverflowError, ValueError):
+                return ""  # Windows cannot show dates before 1970 or after 3000.
         if role == Qt.TextAlignmentRole and column == 1:
             return int(Qt.AlignRight | Qt.AlignVCenter)
         return None

@@ -207,6 +207,12 @@ def ssh_host_key_options(ssh_path: str | Path | None = None) -> list[str]:
     """Trust new hosts once while continuing to reject changed host keys."""
     executable = ssh_path or detect_ssh()
     known_hosts = path_for_ssh(ssh_known_hosts_path(), executable)
+    if known_hosts.startswith("\\\\"):
+        known_hosts = "\\\\" + known_hosts  # ssh reads two backslashes as one, also in \\server\share.
+    if " " in known_hosts:
+        # Unquoted, ssh reads this as a list of files that do not exist, and
+        # then accepts a changed server identity without a word.
+        known_hosts = f'"{known_hosts}"'
     return [
         "-o",
         "StrictHostKeyChecking=accept-new",
